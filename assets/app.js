@@ -70,7 +70,7 @@
   // Every abbreviation on the page: short Thai gloss shown under it, and the full meaning for the glossary.
   const TERMS = {
     gmvh: ['GMV/ชม.', 'รายได้ต่อชั่วโมง', 'รายได้เฉลี่ยต่อการไลฟ์ 1 ชั่วโมง (GMV = ยอดขายรวม)', 'ทำยอดต่อชั่วโมง', 'ต่อชั่วโมง'],
-    ctr: ['LIVE CTR', 'เห็นแล้วกดเข้าไลฟ์', 'ไลฟ์ถูกเห็น 100 ครั้ง มีคนกดเข้ามาดูกี่ครั้ง ยิ่งสูงแปลว่าภาพและช่วงเปิดดึงคนได้ดี', 'ดึงคนเข้าไลฟ์', 'กดเข้าไลฟ์'],
+    ctr: ['LIVE CTR', 'ดูไลฟ์แล้วกดดูสินค้า', 'คนเข้ามาดูไลฟ์ 100 ครั้ง กดดูสินค้ากี่ครั้ง ยิ่งสูงแปลว่าคนดูสนใจสินค้าที่โชว์', 'ชวนกดดูสินค้า', 'กดดูสินค้า'],
     ctor: ['CTOR', 'กดดูแล้วซื้อ', 'กดดูสินค้า 100 ครั้ง กลายเป็นคำสั่งซื้อกี่ครั้ง ยิ่งสูงแปลว่าปิดการขายเก่ง', 'ปิดการขาย', 'กดแล้วซื้อ'],
     adShare: ['% แอด', 'ค่าแอดต่อยอดขาย', 'ค่าโฆษณาคิดเป็นกี่ % ของยอดขาย ยิ่งต่ำยิ่งประหยัด', '', 'ของยอดขาย'],
     roas: ['ROAS', 'ยอดขายต่อค่าแอด', 'ค่าโฆษณา 1 บาท ได้ยอดขายกลับมากี่บาท เช่น 9x = ได้ 9 บาท ยิ่งสูงยิ่งคุ้ม', 'คุ้มค่าแอด', 'ยอดต่อแอด'],
@@ -892,7 +892,7 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
   }
   const seg = fillSegment($('#grpSeg'), [['room', 'ห้อง'], ['job', 'ประเภทงาน']], state.group, k => { state.group = k; $('#groups').scrollTop = 0; render(); }, 'g');
   const viewSeg = fillSegment($('#viewSeg'), [...CHARTS, ['table', 'ตาราง', 'table-2']], 'line', pickView, 'w');
-  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users'], ['compare', 'เปรียบเทียบ', 'scale'], ['forecast', 'แนวโน้ม', 'trending-up']], 'overview', goPage, 'p');
+  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users'], ['compare', 'เปรียบเทียบ', 'scale'], ['forecast', 'แนวโน้ม', 'trending-up'], ...(window.KB_ASSETS ? [] : [['add', 'เพิ่มข้อมูล', 'image-plus']])], 'overview', p => p === 'add' ? window.KBEntry.open() : goPage(p), 'p');
   function moveInk() {
     placeInk(seg, state.group);
     placeInk(viewSeg, state.table ? 'table' : state.chart);
@@ -974,7 +974,14 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
       if (i) await wait(1500 * 2 ** (i - 1) + Math.random() * 800);
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
       try {
-        const rows = await (location.protocol === 'file:' ? viaScript() : viaFetch(stop.signal));
+        let rows = await (location.protocol === 'file:' ? viaScript() : viaFetch(stop.signal));
+        if (CFG.entryUrl) {
+          const res = await fetch(CFG.entryUrl, { signal: stop.signal, credentials: 'omit' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const reply = await res.json();
+          rows = D.combine(rows, D.parseScript(reply));
+          state.people = reply.names || [];
+        }
         // A sudden big drop means a half-loaded or half-edited sheet: keep the good copy.
         if (rows.length < state.rows.length * .7) throw new Error(`Only ${rows.length} rows, had ${state.rows.length}`);
         return rows;
@@ -1007,6 +1014,19 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
   addEventListener('hashchange', () => { readHash(); render(); });
   addEventListener('scroll', () => clearHover(), true);
   document.addEventListener('pointerdown', e => { if (!e.target.closest?.('.hit')) clearHover(); });
+
+  // What the entry form (assets/entry.js) needs from this page.
+  window.KBApp = {
+    h, icon, avatar, segment, placeInk, today, addDays, dShort, full, refresh,
+    hosts() {
+      const last = new Map();
+      for (const r of state.rows) { const x = last.get(r.host); if (!x || r.date >= x.date) last.set(r.host, { name: r.host, date: r.date, job: r.job }); }
+      for (const [name, job] of state.people || []) if (![...last.keys()].some(k => k.toLowerCase() === name.toLowerCase())) last.set(name, { name, date: '', job: job || '-' });
+      return [...last.values()].sort((a, b) => a.date.slice(0, 7) !== b.date.slice(0, 7) ? (a.date < b.date ? 1 : -1) : a.name.localeCompare(b.name));
+    },
+    rooms: () => [...new Set(['Room1', 'Room2', 'Room3', 'Room4', 'Room5', ...state.rows.map(r => r.room)])].filter(x => x !== '-').sort(),
+    recent: name => state.rows.filter(r => r.host === name).slice(-30)
+  };
 
   readHash();
   loadSaved();

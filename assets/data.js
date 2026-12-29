@@ -106,5 +106,23 @@
   const pack = rows => rows.map(o => FIELDS.map(f => o[f]));
   const unpack = list => list.map(a => Object.fromEntries(FIELDS.map((f, i) => [f, a[i]])));
 
-  root.KBData = { CSV_URL, FIELDS, jsonUrl, parseJSON, parseSheet, pack, unpack };
+  // The monthly file (through its Apps Script) joins the original sheet: each month from CUT on comes from
+  // the monthly file as soon as it has rows there; before CUT it only adds lives saved from the website.
+  const CUT = '2027-01-01';
+  function parseScript(res) {
+    if (!res || !res.ok || !Array.isArray(res.rows)) throw new Error((res && res.error) || 'The monthly file did not answer.');
+    return res.rows.filter(a => /^\d{4}-\d\d-\d\d$/.test(a[0]) && a[1]).map(a => {
+      const o = Object.fromEntries(FIELDS.map((f, i) => [f, a[i]]));
+      for (const f of ['host', 'job', 'room']) o[f] = norm(o[f]) || '-';
+      for (const f of FIELDS.slice(4)) if (typeof o[f] !== 'number') o[f] = null;
+      return o;
+    });
+  }
+  function combine(rows, extra) {
+    if (!extra.length) return rows;
+    const moved = new Set(extra.filter(r => r.date >= CUT).map(r => r.date.slice(0, 7))), name = new Map(rows.map(r => [r.host.toLowerCase(), r.host]));
+    return [...rows.filter(r => r.date < CUT || !moved.has(r.date.slice(0, 7))), ...extra.map(r => ({ ...r, host: name.get(r.host.toLowerCase()) || r.host }))];
+  }
+
+  root.KBData = { parseScript, combine, CSV_URL, FIELDS, jsonUrl, parseJSON, parseSheet, pack, unpack };
 })(globalThis);

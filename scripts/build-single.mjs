@@ -20,5 +20,7 @@ for (const f of ['assets/config.js', 'assets/data.js', 'data/snapshot.js', 'asse
   if (f === 'assets/config.js') js += `window.KB_ASSETS=${JSON.stringify(photos)};`;
   html = swap(html, `<script src="${f}"></script>`, `<script>${js}</script>`);
 }
+// The entry form needs the picture reader files, so it stays on the website only.
+for (const f of ['reader', 'entry']) html = swap(html, `<script src="assets/${f}.js"></script>\n`, '');
 await writeFile(new URL('kitbeez-dashboard.html', root), html);
 console.log(`kitbeez-dashboard.html ${(html.length / 1e6).toFixed(2)} MB`);

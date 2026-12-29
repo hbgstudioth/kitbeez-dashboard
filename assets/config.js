@@ -3,6 +3,9 @@ window.KB_CONFIG = {
   monthlyTarget: 12000000,   // revenue target per month (THB)
   refreshMinutes: 5,         // how often an open page checks the sheet
 
+  // Web address of the Apps Script on the monthly file (ends with /exec). Empty = the form can copy a row but not save it.
+  entryUrl: '',
+
   // Photo files are assets/hosts/<photo>.webp (portrait) and <photo>-s.webp (square face).
   // face = where the face is in the portrait (left%, top%), so it is never cropped out.
   // The key is the name in the sheet, in lower case. A host without a photo shows initials.

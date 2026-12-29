@@ -2,7 +2,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import '../assets/data.js';
 
-const { CSV_URL, parseSheet, pack, unpack } = globalThis.KBData;
+globalThis.window = globalThis;
+await import('../assets/config.js');
+
+const { CSV_URL, parseSheet, parseScript, combine, pack, unpack } = globalThis.KBData;
 const out = new URL('../data/snapshot.js', import.meta.url);
 
 async function fetchSheet() {
@@ -12,7 +15,11 @@ async function fetchSheet() {
     try {
       const res = await fetch(CSV_URL, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      return parseSheet(await res.text());
+      const rows = parseSheet(await res.text()), url = globalThis.KB_CONFIG.entryUrl;
+      if (!url) return rows;
+      const more = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!more.ok) throw new Error('Monthly file: HTTP ' + more.status);
+      return combine(rows, parseScript(await more.json()));
     } catch (e) { last = e; console.warn(`Attempt ${i + 1}: ${e.message}`); }
   }
   throw last;
