@@ -67,6 +67,17 @@
     ['all', 'ทั้งหมด', () => [state.rows.reduce((m, r) => r.date < m ? r.date : m, today()), today()]]
   ];
 
+  // Every abbreviation on the page: short Thai gloss shown under it, and the full meaning for the glossary.
+  const TERMS = {
+    gmvh: ['GMV/ชม.', 'รายได้ต่อชั่วโมง', 'รายได้เฉลี่ยต่อการไลฟ์ 1 ชั่วโมง (GMV = ยอดขายรวม)', 'ทำยอดต่อชั่วโมง', 'ต่อชั่วโมง'],
+    ctr: ['LIVE CTR', 'เห็นแล้วกดดู', 'สินค้าในไลฟ์ถูกเห็น 100 ครั้ง มีคนกดดูกี่ครั้ง ยิ่งสูงแปลว่าชวนให้คนสนใจได้ดี', 'ชวนกดดูสินค้า', 'เห็นแล้วกด'],
+    ctor: ['CTOR', 'กดดูแล้วซื้อ', 'กดดูสินค้า 100 ครั้ง กลายเป็นคำสั่งซื้อกี่ครั้ง ยิ่งสูงแปลว่าปิดการขายเก่ง', 'ปิดการขาย', 'กดแล้วซื้อ'],
+    adShare: ['% แอด', 'ค่าแอดต่อยอดขาย', 'ค่าโฆษณาคิดเป็นกี่ % ของยอดขาย ยิ่งต่ำยิ่งประหยัด', '', 'ของยอดขาย'],
+    roas: ['ROAS', 'ยอดขายต่อค่าแอด', 'ค่าโฆษณา 1 บาท ได้ยอดขายกลับมากี่บาท เช่น 9x = ได้ 9 บาท ยิ่งสูงยิ่งคุ้ม', 'คุ้มค่าแอด', 'ยอดต่อแอด'],
+    follow: ['Follow rate', 'ดูแล้วกดติดตาม', 'คนดูไลฟ์ 100 คน กดติดตามร้านกี่คน'],
+    retention: ['Retention', 'ดูนานกี่วินาที', 'คนดูอยู่ในไลฟ์เฉลี่ยกี่วินาที']
+  };
+  const gloss = (k, tight) => TERMS[k] && h('small', { class: 'ex' }, (tight && TERMS[k][4]) || TERMS[k][1]);
   const CMP_BY = [['host', 'คนไลฟ์'], ['room', 'ห้อง']];
   const CMP_VS = [['room', 'ห้อง'], ['week', 'รายวีค'], ['month', 'รายเดือน'], ['dow', 'วันในสัปดาห์']];
   const CMP_M = [['revenue', 'รายได้', compact], ['hour', 'ชั่วโมง', n => n == null ? '–' : nf1.format(n)], ['gmvh', 'GMV/ชม.', compact], ['ctor', 'CTOR', pct1], ['adShare', '% แอด', pct1], ['roas', 'ROAS', n => n == null ? '–' : n.toFixed(1) + 'x']];
@@ -219,7 +230,7 @@
       const v = h('div', { class: 'v' });
       countTo(v, id + k, t[k], fmt);
       return h('div', { class: 'card kpi' }, h('div', { class: 'k' }, icon(ic), label), v,
-        k === 'ads' && t.adShare != null && h('div', { class: 'adp' }, h('b', {}, pct1(t.adShare)), ' ของยอดขาย'), delta(t[k], p ? p[k] : null, good));
+        k === 'ads' && t.adShare != null && h('div', { class: 'adp' }, h('b', {}, pct1(t.adShare)), ' ของยอดขาย'), k === 'roas' && h('div', { class: 'adp', title: TERMS.roas[2] }, 'ต่อค่าแอด 1 บาท'), delta(t[k], p ? p[k] : null, good));
     });
   }
 
@@ -371,7 +382,7 @@
       h('thead', {}, h('tr', {}, cols.map(c => {
         const on = opt.sort && opt.sort.key === c.key;
         return h('th', { class: c.wide ? 'wide' : null, scope: 'col', 'aria-sort': on ? (opt.sort.dir < 0 ? 'descending' : 'ascending') : null },
-          opt.onSort ? h('button', { type: 'button', 'data-k': c.key, onclick: () => opt.onSort(c.key) }, c.label, icon(on && opt.sort.dir > 0 ? 'arrow-up' : 'arrow-down')) : h('span', {}, c.label));
+          opt.onSort ? h('button', { type: 'button', 'data-k': c.key, onclick: () => opt.onSort(c.key) }, h('span', { class: 'tl', title: TERMS[c.key] ? TERMS[c.key][2] : null }, c.label, gloss(c.key, true)), icon(on && opt.sort.dir > 0 ? 'arrow-up' : 'arrow-down')) : h('span', { title: TERMS[c.key] ? TERMS[c.key][2] : null }, h('span', { class: 'tl' }, c.label, gloss(c.key, true))));
       }))),
       h('tbody', {}, rows.map((r, i) => h('tr', opt.onRow ? { class: 'go' + (opt.selected && opt.selected(r) ? ' sel' : ''), tabindex: 0, 'aria-label': r.name, onclick: () => opt.onRow(r), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opt.onRow(r); } } } : {}, cols.map(c => cell(c, r, i))))),
       foot && h('tfoot', {}, h('tr', {}, cols.map(c => h('td', { class: c.wide ? 'wide' : null }, c.foot != null ? c.foot : c.fmt ? c.fmt(foot[c.key]) : '')))));
@@ -454,7 +465,7 @@
       { key: 'name', label: k === 'room' ? 'ห้อง' : 'ประเภทงาน', foot: 'รวม', cell: r => h('b', { style: 'font-weight:500' }, r.name) },
       { key: 'revenue', label: 'รายได้', fmt: compact },
       { key: 'share', label: 'สัดส่วน', foot: '100%', cell: r => h('span', { class: 'cellbar' }, bar(r.revenue, max), h('span', { style: 'min-width:34px' }, share(sum.revenue ? r.revenue / sum.revenue : 0))) },
-      { key: 'hour', wide: true, label: 'ชม.', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full }, { key: 'viewers', wide: true, label: 'ผู้ชม', fmt: compact },
+      { key: 'hour', wide: true, label: 'ชั่วโมง', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full }, { key: 'viewers', wide: true, label: 'ผู้ชม', fmt: compact },
       { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: compact }, { key: 'adShare', label: '% แอด', fmt: pct1 }
     ], list, sum, { onRow: r => toggle(k, r.name), selected: r => state.f[k].includes(r.name) }));
   }
@@ -480,7 +491,7 @@
   const tone = d => d >= .05 ? 'good' : d <= -.05 ? 'bad' : 'near'; // within 5% counts as the same as the team
   function strengths(t, team) {
     if (t.lives < 3) return ['ไลฟ์ยังน้อย', ''];
-    const top = SKILLS.map(([k, label]) => [versus(t, team, k), label]).filter(x => x[0] != null && x[0] >= .05).sort((a, b) => b[0] - a[0]);
+    const top = SKILLS.map(([k]) => [versus(t, team, k), TERMS[k][3]]).filter(x => x[0] != null && x[0] >= .05).sort((a, b) => b[0] - a[0]);
     return top.length ? ['เด่น ' + top.slice(0, 2).map(x => x[1]).join(', '), 'good'] : ['ยังไม่มีด้านที่เด่นกว่าทีม', ''];
   }
   const signed = d => `${d >= 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(0)}%`;
@@ -494,7 +505,7 @@
     const old = el.querySelector('.gal'), top = old ? old.scrollTop : 0, held = document.activeElement?.dataset?.r;
     const bar = segment(RANKS, state.rank, k => { state.rank = k; el.querySelector('.gal').scrollTop = 0; render(); }, 'r');
     el.replaceChildren(
-      h('div', { class: 'gbar' }, h('h2', {}, `โฮสต์ ${list.length} คน`), h('span', { class: 'sub' }, 'ลูกศรเทียบกับค่าเฉลี่ยทีม'), h('div', { class: 'end' }, h('span', { class: 'sub' }, 'เรียงตาม'), bar)),
+      h('div', { class: 'gbar' }, h('h2', {}, `โฮสต์ ${list.length} คน`), h('span', { class: 'sub' + (TERMS[state.rank] ? ' tell' : '') }, TERMS[state.rank] ? `${TERMS[state.rank][0]} = ${TERMS[state.rank][2]}` : 'ลูกศรเทียบกับค่าเฉลี่ยทีม'), h('div', { class: 'end' }, h('span', { class: 'sub' }, 'เรียงตาม'), bar)),
       list.length ? h('div', { class: 'gal scroll' }, list.map((g, i) => {
         const p = before.get(g.name), [text, good] = strengths(g, team);
         return h('button', { class: 'card gc', type: 'button', onclick: () => openHost(g.name) },
@@ -503,7 +514,7 @@
             h('span', { class: 'gn' }, h('b', {}, g.name), h('small', { class: 'hrs' }, h('b', {}, `${nf1.format(g.hour)} ชม.`), ` · ${g.lives} ไลฟ์`)),
             h('span', { class: 'gr' }, h('b', {}, compact(g.revenue)), pr ? (p && p.revenue ? delta(g.revenue, p.revenue, 1) : h('small', {}, 'ไม่มีช่วงก่อนหน้า')) : null),
             state.rank !== 'revenue' && h('span', { class: 'gk' }, SKILLS.filter(x => x[0] === state.rank).map(([k, t, f]) => [`${t} `, h('b', {}, f(g[k])), mark(versus(g, team, k))]).flat()),
-            h('span', { class: 'gs' }, SKILLS.map(([k, t, f]) => h('span', {}, h('small', {}, t), h('span', { class: 'num' }, f(g[k]), mark(versus(g, team, k)))))),
+            h('span', { class: 'gs' }, SKILLS.map(([k, t, f]) => h('span', { title: TERMS[k][2] }, h('small', {}, t), gloss(k), h('span', { class: 'num' }, f(g[k]), mark(versus(g, team, k)))))),
             h('span', { class: 'gw ' + good }, text)));
       })) : h('div', { class: 'card body' }, empty()));
     const now = el.querySelector('.gal');
@@ -574,9 +585,9 @@
     el.replaceChildren(
       h('div', { class: 'gbar cbar' }, h('label', {}, h('span', {}, 'เทียบ'), segs[0]), h('label', {}, h('span', {}, 'แยกตาม'), segs[1]), h('label', { class: 'last' }, h('span', {}, 'ดูค่า'), segs[2])),
       h('section', { class: 'card panel cmp n' + cols.length + (time ? ' time' : '') },
-        h('div', { class: 'ph' }, h('h2', {}, `${name} ${c.by === 'host' ? 'ของคนไลฟ์' : 'ของแต่ละห้อง'} แยกตาม${{ room: 'ห้อง', week: 'สัปดาห์', month: 'เดือน', dow: 'วันในสัปดาห์' }[c.vs]}`), h('span', { class: 'sub' }, note)),
+        h('div', { class: 'ph' }, h('h2', {}, `${name}${TERMS[c.m] ? ` (${TERMS[c.m][1]})` : ''} ${c.by === 'host' ? 'ของคนไลฟ์' : 'ของแต่ละห้อง'} แยกตาม${{ room: 'ห้อง', week: 'สัปดาห์', month: 'เดือน', dow: 'วันในสัปดาห์' }[c.vs]}`), h('span', { class: 'sub' }, note)),
         list.length ? h('div', { class: 'scroll' }, table(T, list, sum.all, { sort, onSort: k => { c.sort = { key: k, dir: sort.key === k ? -sort.dir : k === 'name' ? 1 : -1 }; render(); }, onRow: c.by === 'host' ? x => openHost(x.name) : null })) : empty(),
-        h('p', { class: 'hint' }, [c.m === 'adShare' ? 'สีเข้ม = ใช้แอดมากเมื่อเทียบยอดขาย' : 'สีเข้ม = ค่าสูง', rate && 'ตัวเลขจาง = ไลฟ์ไม่ถึง 3 ครั้ง', time && '% = เทียบกับช่วงก่อนหน้า', cut && now.to === today() && `ช่วงล่าสุดยังไม่จบ จึงเทียบ ${rangeText(now.from, now.to)} กับ ${rangeText(...cut)}`, time && c.by === 'host' && 'แสดงคนที่ไลฟ์ใน 3 ช่วงล่าสุด', c.vs === 'dow' && 'ไม่รวมวันแคมเปญ เช่น 12.12'].filter(Boolean).join(' · '))));
+        h('p', { class: 'hint' }, [TERMS[c.m] && `${name} = ${TERMS[c.m][2]}`, c.m === 'adShare' ? 'สีเข้ม = ใช้แอดมากเมื่อเทียบยอดขาย' : 'สีเข้ม = ค่าสูง', rate && 'ตัวเลขจาง = ไลฟ์ไม่ถึง 3 ครั้ง', time && '% = เทียบกับช่วงก่อนหน้า', cut && now.to === today() && `ช่วงล่าสุดยังไม่จบ จึงเทียบ ${rangeText(now.from, now.to)} กับ ${rangeText(...cut)}`, time && c.by === 'host' && 'แสดงคนที่ไลฟ์ใน 3 ช่วงล่าสุด', c.vs === 'dow' && 'ไม่รวมวันแคมเปญ เช่น 12.12'].filter(Boolean).join(' · '))));
     const box = el.querySelector('.scroll');
     if (box) box.scrollTop = y;
     segs.forEach(x => placeInk(x));
@@ -732,13 +743,13 @@
             h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'เทียบกับทีม'), h('span', { class: 'sub end' }, 'เส้นกลาง = ค่าเฉลี่ยทีม')),
               h('div', { class: 'vs' }, SKILLS.map(([k, label, f]) => {
                 const d = versus(t, team, k), half = d == null ? 0 : Math.min(1, Math.abs(d)) * 50;
-                return h('div', { class: 'vr' }, h('div', { class: 'vt' }, h('span', {}, label), h('b', { class: 'num' }, f(t[k])), d == null ? null : h('span', { class: 'dv ' + tone(d), title: WORD[tone(d)] }, tone(d) === 'near' ? null : icon(d >= 0 ? 'arrow-up' : 'arrow-down'), signed(d))),
+                return h('div', { class: 'vr' }, h('div', { class: 'vt', title: TERMS[k][2] }, h('span', {}, label, ' ', gloss(k)), h('b', { class: 'num' }, f(t[k])), d == null ? null : h('span', { class: 'dv ' + tone(d), title: WORD[tone(d)] }, tone(d) === 'near' ? null : icon(d >= 0 ? 'arrow-up' : 'arrow-down'), signed(d))),
                   h('div', { class: 'vb' }, d == null ? null : h('i', { class: tone(d), style: `width:${half}%;${d >= 0 ? 'left' : 'right'}:50%` })), h('small', {}, `ทีม ${f(team[k])}`));
               })))),
           h('section', { class: 'card panel rooms' }, h('div', { class: 'ph' }, h('h2', {}, 'ผลงานแยกตามห้อง')), h('div', { class: 'scroll' }, rows.length ? table([
             { key: 'name', label: 'ห้อง', foot: 'รวม', cell: r => r.name }, { key: 'lives', wide: true, label: 'ไลฟ์', fmt: full }, { key: 'hour', wide: true, label: 'ชั่วโมง', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full },
             { key: 'gmvh', label: 'GMV/ชม.', fmt: full }, { key: 'ctr', wide: true, label: 'LIVE CTR', fmt: pct }, { key: 'ctor', wide: true, label: 'CTOR', fmt: pct }, { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: full }, { key: 'adShare', wide: true, label: '% แอด', fmt: pct1 }, { key: 'roas', label: 'ROAS', fmt: times },
-            ...(t.follow == null ? [] : [{ key: 'follow', wide: true, label: 'Follow rate', fmt: pct }]), ...(t.retention == null ? [] : [{ key: 'retention', wide: true, label: 'Retention (วิ)', fmt: full }])
+            ...(t.follow == null ? [] : [{ key: 'follow', wide: true, label: 'Follow rate', fmt: pct }]), ...(t.retention == null ? [] : [{ key: 'retention', wide: true, label: 'Retention', fmt: full }])
           ], groupBy(rows, 'room').sort((a, b) => b.revenue - a.revenue), t) : null)))));
     if (rows.length && data.length) chart(body, data, null);
     else body.replaceChildren(h('div', { class: 'empty' }, 'ไม่มีไลฟ์ในช่วงที่เลือก'));
@@ -798,6 +809,16 @@
     return (text, on, extra) => { label.replaceChildren(text, extra ? h('span', { class: 'extra' }, extra) : ''); btn.classList.toggle('on', on); };
   }
   const option = (label, on, fn, lead, note, role) => h('button', { class: 'opt', type: 'button', role: role || 'menuitemcheckbox', 'aria-checked': on, onclick: fn }, lead, h('span', { class: 'grow' }, label), note && h('small', {}, note), icon('check', 'tick'));
+
+  const setHelp = setupMenu('#f-help', 'circle-help', 'ความหมายของคำย่อ', menu => {
+    const row = (a, b) => h('div', {}, h('dt', {}, a), h('dd', {}, b));
+    menu.append(h('dl', { class: 'terms' }, Object.values(TERMS).map(t => row(t[0], t[2])),
+      row('K, M', 'K = พัน, M = ล้าน เช่น 485K = 485,000 และ 1.64M = 1,640,000'),
+      row('S / B / D level', 'ระดับของโฮสต์ ตามที่ระบุไว้ในรีพอร์ตเดิม'),
+      row('ลูกศรและ %', 'เทียบกับช่วงก่อนหน้า ส่วนในการ์ดรายคน ลูกศรข้างค่าต่างๆ เทียบกับค่าเฉลี่ยทีม')));
+  });
+  setHelp('คำย่อ', false);
+  $('#f-help .btn').title = 'ความหมายของคำย่อ';
 
   const setDateLabel = setupMenu('#f-date', 'calendar', 'ช่วงวันที่', menu => {
     for (const [id, label, fn] of PRESETS) menu.append(option(label, state.f.preset === id, () => { state.f.preset = id; closeMenu(true); update(); }, null, rangeText(...fn()), 'menuitemradio'));
