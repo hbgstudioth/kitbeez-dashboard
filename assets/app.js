@@ -30,6 +30,7 @@
     return el;
   }
   const nf0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
   const full = n => n == null ? '–' : nf0.format(n);
   const compact = n => n == null ? '–' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : nf0.format(n);
   const tickFmt = n => n >= 1e6 ? +(n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? +(n / 1e3).toFixed(1) + 'K' : String(n);
@@ -68,7 +69,7 @@
 
   const CMP_BY = [['host', 'คนไลฟ์'], ['room', 'ห้อง']];
   const CMP_VS = [['room', 'ห้อง'], ['week', 'รายวีค'], ['month', 'รายเดือน'], ['dow', 'วันในสัปดาห์']];
-  const CMP_M = [['revenue', 'รายได้', compact], ['gmvh', 'GMV/ชม.', compact], ['ctor', 'CTOR', pct1], ['adShare', '% แอด', pct1], ['roas', 'ROAS', n => n == null ? '–' : n.toFixed(1) + 'x']];
+  const CMP_M = [['revenue', 'รายได้', compact], ['hour', 'ชั่วโมง', n => n == null ? '–' : nf1.format(n)], ['gmvh', 'GMV/ชม.', compact], ['ctor', 'CTOR', pct1], ['adShare', '% แอด', pct1], ['roas', 'ROAS', n => n == null ? '–' : n.toFixed(1) + 'x']];
 
   /* ---------- state ---------- */
   const DEFAULT = { preset: 'month', from: '', to: '', host: [], room: [], job: [] };
@@ -486,7 +487,7 @@
   const WORD = { good: 'สูงกว่าทีม', bad: 'ต่ำกว่าทีม', near: 'ใกล้เคียงทีม' };
   const mark = d => d == null || tone(d) === 'near' ? null : h('span', { class: 'mk ' + tone(d) }, icon(d >= 0 ? 'arrow-up' : 'arrow-down'), h('span', { class: 'sr' }, WORD[tone(d)]));
 
-  const RANKS = [['revenue', 'รายได้'], ...SKILLS.map(([k, t]) => [k, t])];
+  const RANKS = [['revenue', 'รายได้'], ['hour', 'ชั่วโมง'], ...SKILLS.map(([k, t]) => [k, t])];
   function renderGallery(rows, from, to) {
     const el = $('#p-hosts'), team = total(select(from, to, true)), pr = previous(from, to), before = new Map(pr ? groupBy(select(...pr), 'host').map(g => [g.name, g]) : []);
     const list = groupBy(rows, 'host').sort(byKey({ key: state.rank, dir: -1 }));
@@ -499,7 +500,7 @@
         return h('button', { class: 'card gc', type: 'button', onclick: () => openHost(g.name) },
           h('span', { class: 'ph0' }, portrait(g.name), h('span', { class: 'rank' }, i + 1)),
           h('span', { class: 'gi' },
-            h('span', { class: 'gn' }, h('b', {}, g.name), h('small', {}, `${g.lives} ไลฟ์`)),
+            h('span', { class: 'gn' }, h('b', {}, g.name), h('small', { class: 'hrs' }, h('b', {}, `${nf1.format(g.hour)} ชม.`), ` · ${g.lives} ไลฟ์`)),
             h('span', { class: 'gr' }, h('b', {}, compact(g.revenue)), pr ? (p && p.revenue ? delta(g.revenue, p.revenue, 1) : h('small', {}, 'ไม่มีช่วงก่อนหน้า')) : null),
             state.rank !== 'revenue' && h('span', { class: 'gk' }, SKILLS.filter(x => x[0] === state.rank).map(([k, t, f]) => [`${t} `, h('b', {}, f(g[k])), mark(versus(g, team, k))]).flat()),
             h('span', { class: 'gs' }, SKILLS.map(([k, t, f]) => h('span', {}, h('small', {}, t), h('span', { class: 'num' }, f(g[k]), mark(versus(g, team, k)))))),
@@ -538,7 +539,7 @@
     return { rows, cols: [...new Set(rows.filter(r => r.revenue > 0).map(r => r.room))].sort().map(n => ({ label: n, title: n, has: r => r.room === n })) };
   }
   function renderCompare(from, to) {
-    const el = $('#p-compare'), c = state.cmp, [, name, fmt] = CMP_M.find(x => x[0] === c.m), rate = c.m !== 'revenue';
+    const el = $('#p-compare'), c = state.cmp, [, name, fmt] = CMP_M.find(x => x[0] === c.m), rate = c.m !== 'revenue' && c.m !== 'hour';
     const { cols, rows, lead, cut, now, time } = comparePlan(from, to);
     const early = lead ? select(...lead) : [];
     const split = (rs, pre) => ({ lives: rs.length, all: total(rs), ...moves(cols.map(k => total(rs.filter(k.has))), rs, pre) });
@@ -557,7 +558,7 @@
     list = list.map(x => ({ ...x, k: at(x), z: thin(x) && at(x) != null })).sort((a, b) => a.z !== b.z && a.k != null && b.k != null ? a.z - b.z : byKey({ key: 'k', dir: sort.dir })(a, b));
     const seen = list.flatMap(x => x.cells).filter(t => val(t) != null && !few(t)).map(val).sort((a, b) => a - b), top = seen.length ? seen[Math.floor((seen.length - 1) * .95)] : 0;
     const heat = t => { const v = val(t); return h('span', { class: 'ht' + (few(t) ? ' few' : ''), title: t.lives ? `${t.lives} ไลฟ์ · ${full(t.hour)} ชม. · รายได้ ${full(t.revenue)}` : 'ไม่มีไลฟ์', style: v && top && !few(t) ? `background:rgba(168,82,45,${(.04 + .4 * Math.min(1, v / top)).toFixed(3)})` : null }, fmt(v)); };
-    const change = ({ d, dim }) => d == null ? null : h('span', { class: 'delta ' + (dim ? 'few' : c.m === 'adShare' || Math.abs(d) < .0005 ? '' : d > 0 ? 'good' : 'bad') }, icon(d >= 0 ? 'arrow-up-right' : 'arrow-down-right'), h('b', {}, d > 9.99 ? '>999%' : signed(d)));
+    const change = ({ d, dim }) => d == null ? null : h('span', { class: 'delta ' + (dim ? 'few' : c.m === 'adShare' || c.m === 'hour' || Math.abs(d) < .0005 ? '' : d > 0 ? 'good' : 'bad') }, Math.abs(d) >= .005 && icon(d >= 0 ? 'arrow-up-right' : 'arrow-down-right'), h('b', {}, Math.abs(d) < .005 ? '0%' : d > 9.99 ? '>999%' : signed(d)));
     const sum = split(rows, early), old = i => time && i < cols.length - 3;
     const T = [{ key: 'name', label: c.by === 'host' ? 'คนไลฟ์' : 'ห้อง', foot: 'ทั้งทีม', cell: x => c.by === 'host' ? h('span', { class: 'who' }, avatar(x.name, 's'), h('span', {}, x.name)) : x.name },
       ...cols.map((k, i) => ({ key: 'c' + i, wide: old(i), label: k.label, foot: time ? h('span', { class: 'tc' }, h('span', { class: 'ht' }, fmt(val(sum.cells[i]))), h('span', { class: 'mv' }, change(sum.moves[i]))) : fmt(val(sum.cells[i])),
@@ -721,7 +722,8 @@
           h('div', { class: 'bt' }, h('h2', {}, m.alias || name),
             h('div', { class: 'tags' }, [m.alias && `ในชีต: ${name}`, m.level, last && last.job].filter(Boolean).map(x => h('span', { class: 'tag' }, x))),
             h('div', { class: 'facts' }, h('div', {}, h('b', {}, at < 0 ? '–' : String(at + 1)), h('span', {}, `อันดับรายได้ จาก ${list.length}`)),
-              h('div', {}, h('b', {}, compact(t.lives ? t.revenue / t.lives : null)), h('span', {}, 'รายได้เฉลี่ยต่อไลฟ์'))),
+              h('div', {}, h('b', {}, compact(t.lives ? t.revenue / t.lives : null)), h('span', {}, 'รายได้เฉลี่ยต่อไลฟ์')),
+              h('div', {}, h('b', {}, nf1.format(t.hour)), h('span', {}, 'ชั่วโมงไลฟ์รวม')), h('div', {}, h('b', {}, full(t.lives)), h('span', {}, 'จำนวนไลฟ์'))),
             rows.length ? h('span', { class: 'gw ' + good }, text) : null)),
         h('div', { class: 'pm' },
           h('div', { class: 'kpis' }, kpiCards('host-' + name, t, pr && total(select(...pr, true).filter(r => r.host === name)))),

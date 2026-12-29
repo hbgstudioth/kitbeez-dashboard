@@ -221,7 +221,7 @@ tfoot td{position:sticky;bottom:0;z-index:2;background:var(--sunken);font-weight
 .gi small{color:var(--ink2);font-size:12px;font-weight:400}
 .gn,.gr{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .gn b{font-size:17px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gn small{flex:none}.gr b{font-weight:500}.gr>b{font-size:19px}
+.gn small{flex:none}.gn .hrs b{font-size:inherit;font-weight:600;color:var(--ink)}.gr b{font-weight:500}.gr>b{font-size:19px}
 .gs{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;padding-top:7px;border-top:1px solid var(--line)}
 .gs>span{display:grid}.gs .num{display:flex;align-items:center;gap:4px;font-weight:500}
 .mk{position:relative}.mk .ic{display:block;width:13px;height:13px;stroke-width:2.4}
@@ -403,8 +403,8 @@ tfoot td{position:sticky;bottom:0;z-index:2;background:var(--sunken);font-weight
 @keyframes down{to{transform:translateY(100%)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
 /* Narrower windows: drop the least used columns rather than cutting off the last ones */
-@media(max-width:1330px){#hosts :is(td,th):nth-child(2),#groups :is(td,th):nth-child(4){display:none}}
-@media(max-width:1200px) and (min-width:1081px){#hosts :is(td,th):nth-child(3),#hosts :is(td,th):nth-child(6),#groups :is(td,th):nth-child(5),#groups :is(td,th):nth-child(6){display:none}}
+@media(max-width:1330px){#hosts :is(td,th):nth-child(3),#groups :is(td,th):nth-child(4){display:none}}
+@media(max-width:1200px) and (min-width:1081px){#hosts :is(td,th):nth-child(5),#hosts :is(td,th):nth-child(6),#groups :is(td,th):nth-child(5),#groups :is(td,th):nth-child(6){display:none}}
 #nav button{white-space:nowrap}
 @media(max-width:1330px) and (min-width:1081px){#nav button .ic{display:none}#nav button{padding:0 10px}}
 @media(max-width:1080px){.top .extra{display:none}}
