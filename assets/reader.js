@@ -12,7 +12,7 @@
     ['follow', /followrate|อัตราการติดตาม|อัตราผู้ติดตาม/],
     ['retention', /(avg|average).*(view|watch).*(duration|time)|average(view|watch)|retention|(ระยะเวลา|เวลา).*(รับชม|ดู|ชม).*เฉล|(เฉลี่ย).*(รับชม|ดู)/],
     ['impressions', /productimpression|การแสดงผลสินค้า|การแสดงสินค้า|จำนวนการมองเห็นสินค้า|อิมเพรสชันสินค้า/],
-    ['clicks', /productclicks?$|productclicks?[^t]|คลิกสินค้า|คลิกผลิตภัณฑ์/],
+    ['clicks', /^productc\W?[l1i|]|productclicks?$|productclicks?[^t]|คลิกสินค้า|คลิกผลิตภัณฑ์/],
     ['ctr', /^(live)?ctr(?!.*ผลิตภัณฑ์)|livectr|อัตราการคลิกผ่าน|tap-?throughrate/],
     ['ads', /ads?(spent|spend|cost)|^cost|spent|ค่าโฆษณา|ต้นทุน/],
     ['sold', /(items?|units?|products?)sold|solditems?|(สินค้า|ชิ้น|จำนวน).*ขาย|ขายได้/],
@@ -21,7 +21,7 @@
     ['hour', /^(live)?(duration|length)|liveduration|ระยะเวลา(ไลฟ์|live|ถ่ายทอดสด)|ความยาวไลฟ์|^ระยะเวลา$/],
     ['revenue', /gmv|revenue|totalsales|รายได้|ยอดขาย/]
   ];
-  const SKIP = /peak|highest|concurrent|พร้อมกัน|สูงสุด|commentrate|อัตราความคิดเห็น|likerate|sharerate|ordersrate|newviewer|gpm|gmvmax$|^gmvmax|อัตราการสั่งซื้อ|การแชร์/;
+  const SKIP = /peak|currentviewer|ผู้ชมปัจจุบัน|ผู้ชมขณะนี้|orderrate|^shares$|highest|concurrent|พร้อมกัน|สูงสุด|commentrate|อัตราความคิดเห็น|likerate|sharerate|ordersrate|newviewer|gpm|gmvmax$|^gmvmax|อัตราการสั่งซื้อ|การแชร์/;
   const KIND = { ctr: 'pct', ctor: 'pct', follow: 'pct', hour: 'time', retention: 'time' };
   const squash = t => String(t).toLowerCase().replace(/[\s:：|]+/g, '').replace(/\u0e4d\u0e32/g, '\u0e33');
 
@@ -69,7 +69,7 @@
     if (S) lines = lines.map(l => l.filter(w => !big.some(n => (w.x0 + w.x1) / 2 > n.x0 && (w.x0 + w.x1) / 2 < n.x1 && Math.min(w.y1, n.y1) - Math.max(w.y0, n.y0) > (n.y1 - n.y0) * .4)));
     // TikTok's live screen shows the GMV much larger than everything else; a smaller "GMV" is the one per hour.
     const bySize = [...big].sort((a, b) => (b.y1 - b.y0) - (a.y1 - a.y0)), hero = bySize.length > 3 && bySize[0].y1 - bySize[0].y0 > (bySize[1].y1 - bySize[1].y0) * 1.4 && value(bySize[0].text).num != null ? bySize[0] : null;
-    const labels = [], values = big.map(n => ({ ...n, sure: true, v: value(n.text) })), found = {}, at = {};
+    const labels = [], values = big.map(n => ({ ...n, v: value(n.text) })), found = {}, at = {};
     for (const p of pieces(lines)) {
       const v = value(p.text);
       if (v) { values.push({ ...p, v }); continue; }
@@ -110,9 +110,27 @@
     // The baht sign is often read as an 8. When every amount starts with one, it is the sign.
     const money = ['revenue', 'gmvh', 'ads'].filter(f => found[f] && !found[f].short);
     if (money.length > 1 && money.every(f => at[f] && /^8\d{1,3}(,\d{3})*(\.\d+)?$/.test(squash0(at[f].text)))) for (const f of money) found[f] = value(squash0(at[f].text).slice(1));
-    const out = {};
+    const out = {}, head = header(lines);
     for (const f in found) { const n = plain(f, found[f]); if (n != null) out[f] = n; }
-    return { values: out, unsure: fix ? Object.keys(out).filter(f => !at[f] || !at[f].sure) : [], short: Object.keys(out).filter(f => found[f].short) };
+    if (head.hour) { out.hour = wholeHour(head.hour); at.hour = { sure: true }; }
+    return { values: out, date: head.date, unsure: fix ? Object.keys(out).filter(f => !at[f] || !at[f].sure) : [], short: Object.keys(out).filter(f => found[f] && found[f].short) };
+  }
+  // "Duration 4 hr, 46 min, 44 sec   Dec 28 at 07:13:09 - ..." above the numbers
+  const MONTHS = [/jan|ม\.?ค/, /feb|ก\.?พ/, /mar|มี\.?ค/, /apr|เม\.?ย/, /may|พ\.?ค/, /jun|มิ\.?ย/, /jul|ก\.?ค/, /aug|ส\.?ค/, /sep|ก\.?ย/, /oct|ต\.?ค/, /nov|พ\.?ย/, /dec|ธ\.?ค/];
+  function header(lines) {
+    const out = {};
+    for (const l of lines) {
+      const t = [...l].sort((a, b) => a.x0 - b.x0).map(w => w.text).join(' ').toLowerCase();
+      const d = t.match(/(\d{1,2})\s*(?:h|ชม|ชั่วโมง)[^\d]{0,6}(\d{1,2})\s*(?:m|นาที)/);
+      if (d && !out.hour) out.hour = +d[1] + +d[2] / 60;
+      const m = t.match(/\b([a-z]{3,9})\.?\s*(\d{1,2})\s*(?:,\s*\d{4}\s*)?at\s*\d/), k = t.match(/(\d{1,2})\s*((?:[ก-ฮเ][ิี]?)\.?\s?[ก-ฮ]\.?)[^\d]{0,12}(?:\d{4}\D{0,6})?\d{1,2}:\d{2}/);
+      const hit = m ? [m[1], +m[2]] : k ? [k[2].replace(/\s/g, ''), +k[1]] : null, i = hit ? MONTHS.findIndex(re => re.test(hit[0])) : -1;
+      if (i >= 0 && hit[1] > 0 && hit[1] < 32 && !out.date) { // the picture has no year: take the latest one that is not in the future
+        const now = new Date(Date.now() + 36e5 * 7), day = y => `${y}-${String(i + 1).padStart(2, '0')}-${String(hit[1]).padStart(2, '0')}`, y = now.getUTCFullYear();
+        out.date = day(y) <= now.toISOString().slice(0, 10) ? day(y) : day(y - 1);
+      }
+    }
+    return out;
   }
   // One value as the sheet stores it.
   function plain(f, v) {
@@ -122,7 +140,7 @@
     const n = v.time != null ? v.time / 3600 : v.num;
     return n > 0 && n <= 24 ? wholeHour(n) : null;
   }
-  const wholeHour = n => { const w = Math.round(n); return w && Math.abs(n - w) < .17 ? w : Math.round(n * 100) / 100; };
+  const wholeHour = n => n < .75 ? Math.round(n * 100) / 100 : Math.round(n); // the team logs whole hours
 
   /* ---------- the big numbers, read shape by shape ----------
      TikTok draws the decimals smaller than the whole part, which a general text reader gets wrong (2.13% became 213%).
@@ -198,22 +216,54 @@
         box.x1 = Math.max(box.x1, b.x1); seen.add(b);
       }
       const n = digits(S, box);
-      if (n && n.sure > .5 && value(n.text)) out.push({ ...box, text: n.text });
+      if (n && n.worst > .42 && value(n.text)) out.push({ ...box, text: n.text, sure: n.sure > .5, glyphs: n.glyphs });
     }
     return out;
   }
   function digits(S, box, samples = SAMPLES) {
     const list = parts(S, box);
     if (!list) return null;
-    let text = '', sure = 1;
+    const tall = Math.max(...list.map(b => b.y1 - b.y0 + 1));
+    const glyphs = []; let sure = 1, worst = 1;
     for (const b of list) {
-      if (b.sign) { text += b.sign; continue; }
-      const g = grid(S, b), best = samples.map(([c, t]) => [alike(g, t), c]).sort((a, b) => b[0] - a[0]), second = best.find(x => x[1] !== best[0][1]);
-      text += best[0][1]; sure = Math.min(sure, best[0][0] > .78 && best[0][0] - (second ? second[0] : 0) > .06 ? best[0][0] : .2);
+      if (b.sign) { glyphs.push([b.sign, 0]); continue; }
+      let m = match(S, b, samples);
+      if (!m.good && b.x1 - b.x0 > (b.y1 - b.y0) * .5) { const c = cut(S, b, tall, list, samples); if (c) m = c; }
+      glyphs.push(...m.glyphs); sure = Math.min(sure, m.good ? Math.max(.6, m.fit) : .2); worst = Math.min(worst, m.fit);
     }
-    return { text, sure };
+    // TikTok draws decimals smaller, so a drop in size between two digits is a dot even when the photo lost it.
+    let text = '';
+    glyphs.forEach(([c, size], i) => { const p = glyphs[i - 1]; if (p && /\d/.test(c) && /\d/.test(p[0]) && size < tall * .8 && p[1] > tall * .85 && !text.includes('.')) text += '.'; text += c; });
+    return { text, sure, worst, glyphs };
   }
-  const SAMPLES = /*SAMPLES*/[['%',1.119,'1bd5001b307edc106e10d85f20c800f81f33e300e82f3ab000ba6f3f60007fec5e27500ad5b8aff70003e2f7bc0008b1f45e001f61e35f006d21f47e00c800dbda00e3007fe3'],['0',0.752,'0029ec820005fffffe302efe68efc18ff4006ff4cfd0001ef9dfa0000cfeef80000cffef80000cffdf90000cfddfc0001efa8ff3005ff42efe56efd106ffffff40004beea300'],['1',0.454,'004cfffffc19fffffffecfffbcfffeffd506fffec92006ffff200006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000004effc'],['2',0.732,'017cffb6001dffffffb09ffc89eff4efc2009ff74640006ff7000000aff5000007ffc000019ffe30002affd30003cffb20004eff910000bffe888886bfffffffffaffffffffe'],['3',0.734,'5fffffffe15ffffffff2278889fff200004dff910008ffe610001fffd710001fffffd1000224bff80000002dfe0330001bffcfb2003dfdaffc78dff72dffffffd0007cffc600'],['4',0.854,'0002effd10001affff20006fe9ff2001df75ff2008fd05ff204ff305ff20cf9005ff20ff965bffa7ffffffffffeffffffffe122229ff51000007ff20000007ff20000006fe20'],['5',0.717,'07fffffff809fffffff90cfc6666630cf90000000dfa4210000efffffa300effffffe2011115cffa0000002ffe0320000effcfc3003ffdaffc88dff71dffffffd0017cffc710'],['6',0.752,'00006efa100004efe200002efe300001bfe5000008ffa431002efffffd508fffeefff3dff9228ffbffd2001cfeefb1000bffcfe3003dfd5ffd88dff60affffffa0005beec600'],['7',0.691,'effffffffcfffffffffe798888befe0000002efd0000009ff7000005ffd100001cff6000008ffb100002eff400000bffa000005ffd300000dff7000007ffd100001cfe500000'],['8',0.76,'005cffc60007ffeeff701dfa129fe12ff5004ff21df8007fd006ffccff7004efffff403efd99dfe3afe2002efbefa0000bfedfc1001bfe9ff8338ff92dfffeffd2017dffd820'],['9',0.755,'005dffc6000bffffffb06ffd78dff6efe2003efdefb0002cffefd1002dffcff8229ffd4fffeefff905effffff300045aff9000006ffc100003efe300003dff600001cff80000'],['1',0.682,'02effff3002dfffff300dffffff300ffd7fff300fd25fff300d205fff3001005fff3000005fff3000005fff3000005fff3000105fff400ffffffffffffffffffffffffffffff'],['K',0.831,'df50007fe4ff7005ff90ff703efa10ff83dfc100ffcdff5000ffffff5000ffffffc100fff79ff500ff901dfc00ff7008ff40ff7002dfa0ff70008fe3ff70002efbce50000aee'],['s',0.782,'037dffe9402affffffc35ffc22bff88ff90016628ffc1000003effda310007fffffc50006aefffe5000024effd0120004fffbdc3004efeaffd77dff92cffffffa2038dfed830']].map(([c, w, t]) => [c, Float32Array.from([...[...t].map(x => parseInt(x, 16) / 15), w])]);
+  function match(S, b, samples) {
+    const g = grid(S, b), best = samples.map(([c, t]) => [alike(g, t), c]).sort((a, b) => b[0] - a[0]), second = best.find(x => x[1] !== best[0][1]);
+    const fit = best[0][0], lead = fit - (second ? second[0] : 0);
+    return { glyphs: [[best[0][1], b.y1 - b.y0 + 1, g]], fit, good: (fit > .78 && lead > .05) || (fit > .62 && lead > .12) };
+  }
+  // Signs that touch each other, as in a blurred photo: try the thin places and keep the split where every piece fits best.
+  function cut(S, b, tall, list, samples) {
+    const w = b.x1 - b.x0 + 1, sum = Array(w).fill(0), top = Array(w).fill(1e9), end = Array(w).fill(-1);
+    for (let x = 0; x < w; x++) for (let y = b.y0; y <= b.y1; y++) { const i = y * S.W + b.x0 + x; if (S.id[i] && b.ids.includes(S.id[i])) { sum[x] += 255 - S.gray[i]; if (y < top[x]) top[x] = y; end[x] = y; } }
+    const feet = list.filter(o => !o.sign && o.y1 - o.y0 + 1 > tall * .9)[0].y1, at = [0];
+    for (let x = 3; x < w - 3; x++) if (sum[x] <= Math.min(sum[x - 1], sum[x - 2], sum[x + 1], sum[x + 2]) && sum[x] < 255 * tall * .45 && x - at[at.length - 1] > 2) at.push(x);
+    at.push(w);
+    if (at.length > 24) return null;
+    const best = [{ score: 0, glyphs: [], fit: 1, good: true }];
+    for (let j = 1; j < at.length; j++) for (let i = 0; i < j; i++) {
+      if (!best[i] || at[j] - at[i] > tall * 1.1) continue;
+      let y0 = 1e9, y1 = -1;
+      for (let x = at[i]; x < at[j]; x++) { y0 = Math.min(y0, top[x]); y1 = Math.max(y1, end[x]); }
+      if (y1 < 0) continue;
+      const hh = y1 - y0 + 1, wide = at[j] - at[i];
+      const m = hh < tall * .27 && wide < tall * .27 && Math.abs(y1 - feet) < tall * .12 ? { glyphs: [['.', 0]], fit: .85, good: true } : hh < tall * .4 ? null : match(S, { x0: b.x0 + at[i], x1: b.x0 + at[j] - 1, y0, y1, ids: b.ids }, samples);
+      if (!m) continue;
+      const score = best[i].score + wide * m.fit;
+      if (!best[j] || score > best[j].score) best[j] = { score, glyphs: [...best[i].glyphs, ...m.glyphs], fit: Math.min(best[i].fit, m.fit), good: best[i].good && m.good };
+    }
+    return best[at.length - 1] || null;
+  }
+  const SAMPLES = /*SAMPLES*/[['%',1.119,'1bd5001b307edc106e10d85f20c800f81f33e300e82f3ab000ba6f3f60007fec5e27500ad5b8aff70003e2f7bc0008b1f45e001f61e35f006d21f47e00c800dbda00e3007fe3'],['0',0.752,'0029ec820005fffffe302efe68efc18ff4006ff4cfd0001ef9dfa0000cfeef80000cffef80000cffdf90000cfddfc0001efa8ff3005ff42efe56efd106ffffff40004beea300'],['1',0.454,'004cfffffc19fffffffecfffbcfffeffd506fffec92006ffff200006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000006fffe000004effc'],['2',0.732,'017cffb6001dffffffb09ffc89eff4efc2009ff74640006ff7000000aff5000007ffc000019ffe30002affd30003cffb20004eff910000bffe888886bfffffffffaffffffffe'],['3',0.734,'5fffffffe15ffffffff2278889fff200004dff910008ffe610001fffd710001fffffd1000224bff80000002dfe0330001bffcfb2003dfdaffc78dff72dffffffd0007cffc600'],['4',0.854,'0002effd10001affff20006fe9ff2001df75ff2008fd05ff204ff305ff20cf9005ff20ff965bffa7ffffffffffeffffffffe122229ff51000007ff20000007ff20000006fe20'],['5',0.717,'07fffffff809fffffff90cfc6666630cf90000000dfa4210000efffffa300effffffe2011115cffa0000002ffe0320000effcfc3003ffdaffc88dff71dffffffd0017cffc710'],['6',0.752,'00006efa100004efe200002efe300001bfe5000008ffa431002efffffd508fffeefff3dff9228ffbffd2001cfeefb1000bffcfe3003dfd5ffd88dff60affffffa0005beec600'],['7',0.691,'effffffffcfffffffffe798888befe0000002efd0000009ff7000005ffd100001cff6000008ffb100002eff400000bffa000005ffd300000dff7000007ffd100001cfe500000'],['8',0.76,'005cffc60007ffeeff701dfa129fe12ff5004ff21df8007fd006ffccff7004efffff403efd99dfe3afe2002efbefa0000bfedfc1001bfe9ff8338ff92dfffeffd2017dffd820'],['9',0.755,'005dffc6000bffffffb06ffd78dff6efe2003efdefb0002cffefd1002dffcff8229ffd4fffeefff905effffff300045aff9000006ffc100003efe300003dff600001cff80000'],['1',0.682,'02effff3002dfffff300dffffff300ffd7fff300fd25fff300d205fff3001005fff3000005fff3000005fff3000005fff3000105fff400ffffffffffffffffffffffffffffff'],['K',0.831,'df50007fe4ff7005ff90ff703efa10ff83dfc100ffcdff5000ffffff5000ffffffc100fff79ff500ff901dfc00ff7008ff40ff7002dfa0ff70008fe3ff70002efbce50000aee'],['s',0.782,'037dffe9402affffffc35ffc22bff88ff90016628ffc1000003effda310007fffffc50006aefffe5000024effd0120004fffbdc3004efeaffd77dff92cffffffa2038dfed830'],['1',0.453,'013ceffeb317effffffedffffffffffffffffffd6aaafffffc00008ffff700003ffff300008ffff30000cffff30000cffff30000cffff30000cffff30000cffff300001bfd71'],['2',0.727,'006cffea0008efffffc02efffffffa1ffb58effd022101bffc000004dff500003affc00004cffd30006dffd30028effe4000cfffff8322efffffedd8dffffffffe4cdefffec8'],['3',0.683,'0beffffeb20efffffff808affffff8000cffffe3000cffff70000fffff30000dfffff300028afffb000002bfff2751019ffebffb69effdcfffffffe60dffffff9000aefeb500'],['4',0.828,'00000cff300003cfffd00008fffff0007ffffff002ffffffa02aff8cffa07fff8dffc0affffffff7affffffffdaffffffffdcaaacfffd050000aff8030000aff50000005fc00'],['6',0.819,'00003cf6000002dfd500002dff8000028ffc000006dfff81000cfffffd503effffffe2cfffdbfffcfffd30cffefffd308fffdffe98ffff5dfffffff908ffffff93004ffff610'],['7',0.639,'3fffffffd8ffffffffff9fffffffff03557cffff00000afffc00002cfff800008effc00003dffd200029fff800015fff900004dffd300019ffd500003aff8100002cd8100000'],['8',0.754,'005dfffc2005efffffc00cfffffff30dffd3dff50afffffff20afffffff00dfffffff37ffffffffbdffa339ffefff8007ffffffe88efffaffffffffb0dffffffd0028dffb500'],['9',0.759,'003cfff80037dfffff80fffffffff7ffffc5cfffffff005fffffff30afffcfffdaffff3dffffffff05dffffffc0037ffffd30000ffff800007fff800002cff8000005ffc0000'],['K',0.811,'08d60007b80dfc00affb7dfdacffd17efffffc307efffff7008efffff700aefffff910befffffd40befd7cff90befc06efc0dff800dff5cff6005efbafe4000bff18810004cb'],['%',1.034,'09e50000006fff203f40afff70cd10efefa5f800ffdfedf300cffffff1006ffffffc501bfffffff6004dfffffb002dfffefe004fddfefd00be38fffc01db02fff70082008fd2'],['s',0.682,'005cff553007ffffffd38ffffffff5ffffffff82fffffff800cffffff8005fffffff7000fffffff500fffffffc5cfffffffffffffffffffffffffff83dffffff7003ffffc500']].map(([c, w, t]) => [c, Float32Array.from([...[...t].map(x => parseInt(x, 16) / 15), w])]);
 
-  root.KBRead = { read, value, plain, wholeHour, shapes, digits, parts, grid };
+  root.KBRead = { read, value, plain, wholeHour, shapes, digits, parts, grid, numbers };
 })(globalThis);

@@ -32,10 +32,23 @@
     const px = g.getImageData(0, 0, c.width, c.height), d = px.data, gray = new Uint8ClampedArray(d.length / 4); let sum = 0;
     for (let i = 0; i < d.length; i += 4) sum += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
     const dark = sum / gray.length < 115;
-    for (let i = 0; i < d.length; i += 4) {
-      gray[i / 4] = dark ? (235 - Math.min(d[i], d[i + 1], d[i + 2])) * 1.7 : Math.max(d[i], d[i + 1], d[i + 2]);
-      d[i] = d[i + 1] = d[i + 2] = gray[i / 4];
-    }
+    if (dark) { // light text: compare with the background around it, so a photo of a screen with glare or colour still works
+      const W = c.width, H = c.height, m = new Uint8ClampedArray(gray.length);
+      for (let i = 0; i < m.length; i++) m[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+      const cell = 24, cw = Math.ceil(W / cell), ch = Math.ceil(H / cell), low = new Float32Array(cw * ch);
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { // the background of a cell is its darker half
+        const v = [];
+        for (let yy = y * cell; yy < Math.min(H, (y + 1) * cell); yy += 3) for (let xx = x * cell; xx < Math.min(W, (x + 1) * cell); xx += 3) v.push(m[yy * W + xx]);
+        low[y * cw + x] = v.sort((a, b) => a - b)[v.length >> 2] || 0;
+      }
+      const at = (x, y) => { let best = 255; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const q = low[Math.min(ch - 1, Math.max(0, y + j)) * cw + Math.min(cw - 1, Math.max(0, x + i))]; if (q < best) best = q; } return best; };
+      const back = low.map((_, i) => at(i % cw, Math.floor(i / cw)));
+      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+        const b = Math.min(120, back[Math.floor(y / cell) * cw + Math.floor(x / cell)]), ink = Math.max(0, (m[i] - b) / (235 - b));
+        gray[i] = 255 - ink * 255;
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255 - Math.max(0, ink - .12) * 520;
+      }
+    } else for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = gray[i / 4] = Math.max(d[i], d[i + 1], d[i + 2]);
     g.putImageData(px, 0, 0);
     return { c, gray };
   }
@@ -78,6 +91,8 @@
       const g = read.find(g => g.values[k] != null);
       if (g) put(k, g.values[k], g.unsure.includes(k) ? 'unsure' : 'auto');
     }
+    const dated = read.find(g => g.date);
+    if (dated && !it.dated) { it.date = dated.date; it.fromPic = true; }
     const pair = read.find(g => g.values.gmvh > 0 && g.values.revenue > 0);
     if (pair && pair.values.revenue / pair.values.gmvh <= 24) put('hour', window.KBRead.wholeHour(pair.values.revenue / pair.values.gmvh), 'calc');
     const gmv = [...new Set(read.map(g => g.values.revenue).filter(x => x > 0))];
@@ -108,6 +123,8 @@
     if (v.gmvh > 0 && v.hour > 0 && v.revenue > 0 && Math.abs(v.revenue / v.hour / v.gmvh - 1) > .5) odd.push('รายได้ ÷ ชั่วโมง ไม่ใกล้กับ GMV/ชม.');
     if (v.ads > v.revenue && v.revenue > 0) odd.push('ค่าโฆษณามากกว่ารายได้');
     if (cur.date > today()) odd.push('วันที่อยู่ในอนาคต');
+    const twin = cur.host && recent(cur.host).find(r => r.date === cur.date && r.room === cur.room && v.revenue > 0 && Math.abs(r.revenue / v.revenue - 1) < .02);
+    if (twin) odd.push(`มีไลฟ์ของ ${cur.host} วันและห้องนี้ รายได้ ${full(twin.revenue)} ในข้อมูลแล้ว อาจซ้ำ`);
     const past = cur.host ? recent(cur.host).map(r => r.revenue || 0) : [];
     if (past.length > 9 && v.revenue > Math.max(...past) * 3) odd.push(`รายได้สูงกว่าที่ ${cur.host} เคยทำมาก`);
     return { need, odd };
@@ -119,14 +136,14 @@
   function render(reset) {
     const it = cur, active = !reset && document.activeElement?.dataset?.k, scroll = box.querySelector('.eform')?.scrollTop || 0;
     const reading = it.pics.find(p => p.state === 'reading' || p.state === 'wait'), done = it.pics.filter(p => p.state === 'read').length, count = Object.values(it.from).length;
-    const status = reading ? 'กำลังอ่านตัวเลขจากภาพ' : !it.pics.length ? 'ไลฟ์หนึ่งใช้ 2 ภาพ คือหน้าที่มีความคิดเห็น และหน้าที่มี CTR ของ LIVE'
+    const status = reading ? 'กำลังอ่านตัวเลขจากภาพ' : !it.pics.length ? 'ใช้ภาพหน้าจอที่เห็นตัวเลขครบ ถ้าภาพเดียวไม่ครบ เพิ่มอีกภาพได้'
       : !done ? 'อ่านภาพไม่ได้ กรอกเองได้เลย' : count ? `อ่านได้ ${count} ช่อง` : 'ไม่พบตัวเลขที่รู้จักในภาพ กรอกเองได้เลย';
     if (reset || !it.gap) it.gap = count ? FIELDS.map(f => f[0]).filter(k => it.v[k] == null && MAIN.includes(k)) : [];
     if (it.pic && !it.pics.includes(it.pic)) it.pic = null;
     const pic = it.pic || it.pics[it.pics.length - 1];
     const who = h('button', { class: 'btn whobtn' + (it.host ? '' : ' unset'), type: 'button', 'data-k': 'host', onclick: choose }, it.host ? avatar(it.host) : icon('users'), h('span', { class: 'grow' }, it.host || 'เลือกคนไลฟ์'), icon('chevron-down'));
     const date = h('input', { type: 'date', value: it.date, max: addDays(today(), 1), 'data-k': 'date', 'aria-label': 'วันที่ไลฟ์' });
-    date.addEventListener('change', () => { it.date = date.value; box.querySelector('.dth').textContent = it.date ? dShort(it.date) : ''; check(); });
+    date.addEventListener('change', () => { it.date = date.value; it.dated = true; it.fromPic = false; box.querySelector('.dth').textContent = it.date ? dShort(it.date) : ''; check(); });
     const seg = (items, val, fn, a) => segment(items.map(x => [x, x]), val, fn, a);
     const roomSeg = seg(rooms(), it.room, k => { it.room = k; render(); }, 'er'), jobSeg = seg(['Full-Time', 'Freelance'], it.job, k => { it.job = k; render(); }, 'ej');
     const field = ([k, label, unit, pct]) => {
@@ -136,7 +153,7 @@
       return wrap;
     };
     const rest = FIELDS.filter(f => !it.gap.includes(f[0]));
-    const nothing = !it.gap.some(k => ['comments'].includes(k)) ? it.gap.some(k => ['ctr', 'ctor', 'ads'].includes(k)) ? 'หน้าที่มี "CTR ของ LIVE"' : '' : 'หน้าที่มี "ความคิดเห็น"';
+    const other = it.gap.includes('comments') ? 'ความคิดเห็น' : it.gap.some(k => ['ctr', 'ctor', 'ads'].includes(k)) ? 'CTR ของ LIVE' : '', nothing = other && `หน้าที่มี "${other}"`;
     box.replaceChildren(
       h('div', { class: 'ehead' }, h('h2', {}, 'เพิ่มข้อมูลไลฟ์'),
         h('div', { class: 'end' }, it.pics.length ? h('button', { class: 'btn', type: 'button', onclick: () => { note(null); next(); } }, 'เริ่มใหม่') : null, h('button', { class: 'btn icon', type: 'button', 'aria-label': 'ปิด', title: 'ปิด', onclick: () => box.close() }, icon('x')))),
