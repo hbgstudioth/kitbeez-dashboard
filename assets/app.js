@@ -69,7 +69,7 @@
   const DEFAULT = { preset: 'month', from: '', to: '', host: [], room: [], job: [] };
   const state = {
     rows: [], savedAt: 0, live: false, failed: false, loading: false,
-    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, open: null
+    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, open: null, page: 'overview', rank: 'revenue'
   };
 
   function range() {
@@ -84,14 +84,16 @@
     for (const k of ['host', 'room', 'job']) f[k] = q.getAll(k);
     state.f = f;
     state.open = q.get('view');
+    state.page = q.get('page') === 'hosts' ? 'hosts' : 'overview';
   }
-  function writeHash() {
+  function writeHash(push) {
     const q = new URLSearchParams(), f = state.f;
     if (!f.preset) q.set('d', f.from + '~' + f.to); else if (f.preset !== 'month') q.set('p', f.preset);
     for (const k of ['host', 'room', 'job']) f[k].forEach(v => q.append(k, v));
+    if (state.page === 'hosts') q.set('page', 'hosts');
     if (state.open) q.set('view', state.open);
     const t = q.toString();
-    history.replaceState(null, '', t ? '#' + t : location.pathname + location.search);
+    history[push ? 'pushState' : 'replaceState'](null, '', t ? '#' + t : location.pathname + location.search);
   }
 
   /* ---------- calculations ---------- */
@@ -107,13 +109,15 @@
     const t = { lives: rows.length };
     for (const k of SUMS) t[k] = 0;
     const n = {};
+    let paid = 0; // revenue from lives that have an ad cost, so a blank cost cannot inflate ROAS
     for (const k of AVGS) { t[k] = 0; n[k] = 0; }
     for (const r of rows) {
       for (const k of SUMS) t[k] += r[k] || 0;
+      if (r.ads > 0) paid += r.revenue || 0;
       for (const k of AVGS) if (r[k] != null) { t[k] += r[k]; n[k]++; }
     }
     for (const k of AVGS) t[k] = n[k] ? t[k] / n[k] : null;
-    t.roas = t.ads ? t.revenue / t.ads : null;
+    t.roas = t.ads ? paid / t.ads : null;
     return t;
   }
   function groupBy(rows, key) {
@@ -217,47 +221,53 @@
   }
   const hideTip = () => tip.classList.remove('show');
 
-  function niceMax(v, n) {
-    if (v <= 0) return [1, 1];
-    const raw = v / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find(m => m * mag >= raw) * mag;
-    return [Math.ceil(v / step - 1e-9) * step, step];
-  }
-  // Two panels on one time axis: revenue on top, ads below, each with its own honest scale.
+  const short = n => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 2 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'K' : nf0.format(n);
+  const ruler = document.createElement('canvas').getContext('2d');
+  const widthOf = (t, size) => { ruler.font = `500 ${size}px Prompt, sans-serif`; return ruler.measureText(t).width; };
+  // Two rows on one time axis: revenue on top, ads below, each with its own scale.
+  // Every bar carries its value, so no scale lines are needed.
   function drawChart(box, data, onPick, animate) {
     const W = box.clientWidth, H = box.clientHeight;
     if (W < 60 || H < 60) return;
-    const left = 40, bottom = 18, topPad = 14, gap = 14, plot = H - bottom - topPad - gap;
-    const hR = Math.round(plot * .74), hA = plot - hR, y0R = topPad + hR, y0A = y0R + gap + hA;
-    const band = (W - left) / data.length, bw = Math.max(1, Math.min(24, band * .66));
+    const daily = !data[0].monthly, left = 58, bottom = daily ? 31 : 19, topPad = 18, gap = 20, plot = H - bottom - topPad - gap;
+    const hR = Math.round(plot * .72), hA = plot - hR, y0R = topPad + hR, y0A = y0R + gap + hA;
+    const band = (W - left) / data.length, bw = Math.max(1, Math.min(daily ? 30 : 56, band * .7)), size = Math.max(9.5, Math.min(12, 10 * (band - 1.5) / widthOf(daily ? '888K' : '88.8M', 10)));
     const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'กราฟแท่งรายได้และค่าโฆษณา' });
-    const bars = data.map(() => []);
-    const panel = (key, y0, ph, ticks, cls) => {
-      const [max, step] = niceMax(Math.max(...data.map(d => d[key])), ticks);
-      for (let v = 0; v <= max + step / 2; v += step) {
-        const y = y0 - v / max * ph;
-        svg.append(s('line', { class: v ? 'grid' : 'base', x1: left, x2: W, y1: y, y2: y }));
-        if (v || key === 'revenue') svg.append(s('text', { x: left - 7, y: y + 4, 'text-anchor': 'end' }, tickFmt(v)));
-      }
+    const bars = data.map(() => []), best = data.reduce((m, d, i) => d.revenue > data[m].revenue ? i : m, 0);
+    const mid = i => left + band * (i + .5);
+    if (daily) data.forEach((d, i) => { const w = utc(d.from).getUTCDay(); if (w === 0 || w === 6) svg.append(s('rect', { class: 'wk', x: left + band * i, y: topPad - 14, width: band, height: H - topPad + 14 })); });
+    const panel = (key, y0, ph, cls, name) => {
+      const max = Math.max(1, ...data.map(d => d[key])), used = data.filter(d => d.lives), avg = used.reduce((t, d) => t + d[key], 0) / (used.length || 1);
       data.forEach((d, i) => {
         const bh = Math.max(0, d[key]) / max * ph;
         if (bh <= 0) return;
-        const x = left + band * i + (band - bw) / 2, r = Math.min(4, bw / 2, bh);
-        const p = s('path', { class: 'bar ' + cls, d: `M${x},${y0}V${y0 - bh + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${y0}Z` });
+        const x = mid(i) - bw / 2, r = Math.min(4, bw / 2, bh);
+        const p = s('path', { class: `bar ${cls}`, d: `M${x},${y0}V${y0 - bh + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${y0}Z` });
         p.style.animationDelay = Math.min(i * 9, 260) + 'ms';
         bars[i].push(p); svg.append(p);
       });
+      const ya = y0 - avg / max * ph;
+      svg.append(s('line', { class: 'base', x1: left, x2: W, y1: y0, y2: y0 }), s('line', { class: 'avg', x1: left, x2: W, y1: ya, y2: ya }));
+      const ny = Math.min(ya, y0 - 17);
+      svg.append(s('text', { x: 0, y: ny - 1, class: 'nm' }, name), s('text', { x: 0, y: ny + 13 }, 'เฉลี่ย ' + short(avg)));
+      // Largest values get their label first; a label that would touch another one is left to the tooltip.
+      const placed = [];
+      data.map((d, i) => [d[key], i]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).forEach(([v, i]) => {
+        const t = short(v), w = widthOf(t, size), y = y0 - v / max * ph - 4, x = Math.max(left + w / 2, Math.min(W - w / 2, mid(i)));
+        if (placed.some(q => Math.abs(q.x - x) < (q.w + w) / 2 + 1 && Math.abs(q.y - y) < size)) return;
+        placed.push({ x, y, w });
+        svg.append(s('text', { class: 'val' + (key === 'revenue' && i === best ? ' top' : ''), x, y, 'text-anchor': 'middle', style: `font-size:${size}px` }, t));
+      });
       return max;
     };
-    const maxR = panel('revenue', y0R, hR, hR > 110 ? 3 : 2, 'rev');
-    panel('ads', y0A, hA, 1, 'ads');
-    // Name only the best day; every other value is in the tooltip and the table.
-    const top = data.reduce((m, d, i) => d.revenue > data[m].revenue ? i : m, 0);
-    if (data[top].revenue > 0) {
-      const x = left + band * (top + .5);
-      svg.append(s('text', { x: Math.max(left + 22, Math.min(W - 22, x)), y: y0R - data[top].revenue / maxR * hR - 4, 'text-anchor': 'middle', style: 'fill:var(--ink);font-weight:500' }, compact(data[top].revenue)));
-    }
-    const every = Math.ceil(26 / band);
-    data.forEach((d, i) => { if (i % every === 0) svg.append(s('text', { x: left + band * (i + .5), y: H - 4, 'text-anchor': 'middle' }, !d.monthly && (i === 0 || day(d.from) === 1) && band * every > 38 ? dShort(d.from) : d.label)); });
+    const maxR = panel('revenue', y0R, hR, 'rev', 'รายได้');
+    panel('ads', y0A, hA, 'ads', 'โฆษณา');
+    const every = Math.ceil(17 / band);
+    data.forEach((d, i) => {
+      if (i % every) return;
+      svg.append(s('text', { x: mid(i), y: y0A + 14, 'text-anchor': 'middle', class: 'dn' }, d.label));
+      if (daily) svg.append(s('text', { x: mid(i), y: y0A + 27, 'text-anchor': 'middle', style: 'font-size:10px' }, i === 0 || day(d.from) === 1 ? mon(d.from) : band * every > 21 ? DOW[utc(d.from).getUTCDay()] : ''));
+    });
 
     const hit = s('rect', { class: 'hit', x: left, y: 0, width: W - left, height: H, tabindex: 0, role: 'slider', 'aria-label': 'เลือกวัน ใช้ปุ่มลูกศร', 'aria-valuemin': 1, 'aria-valuemax': data.length, 'aria-valuenow': data.length });
     svg.append(hit);
@@ -302,6 +312,7 @@
     charts.set(box, { data, pick, key });
     paint(box, true);
   }
+  document.fonts?.ready.then(() => { for (const b of charts.keys()) paint(b, false); }); // label widths depend on the font
   function empty() {
     return h('div', { class: 'empty' }, icon('search'), h('span', {}, 'ไม่มีไลฟ์ในช่วงที่เลือก'), h('button', { class: 'btn', type: 'button', onclick: reset }, icon('rotate-ccw'), 'ล้างตัวกรอง'));
   }
@@ -350,7 +361,7 @@
   }
 
   const HOST_COLS = [
-    { key: 'name', label: 'โฮสต์', foot: 'รวม', cell: (r, i) => h('span', { class: 'who' }, h('span', { class: 'rk' }, i + 1), avatar(r.name, 's'), r.name) },
+    { key: 'name', label: 'โฮสต์', foot: 'รวม', cell: (r, i) => h('span', { class: 'who' }, h('span', { class: 'rk' }, i + 1), avatar(r.name, 'm'), r.name) },
     { key: 'hour', label: 'ชั่วโมง', fmt: full }, { key: 'sold', label: 'ชิ้น', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full },
     { key: 'ctr', label: 'LIVE CTR', fmt: pct }, { key: 'ctor', label: 'CTOR', fmt: pct }, { key: 'gmvh', label: 'GMV/ชม.', fmt: full },
     { key: 'ads', label: 'ค่าโฆษณา', fmt: full }, { key: 'roas', label: 'ROAS', fmt: times }
@@ -361,13 +372,20 @@
     return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
   };
 
+  // Large photo, or large initials when there is no photo yet.
+  function portrait(name) {
+    const m = info(name), blank = () => h('span', { class: 'pt blank', 'aria-hidden': 'true' }, initials(name));
+    if (!m.photo) return blank();
+    const img = h('img', { class: 'pt', src: asset(`assets/hosts/${m.photo}.webp`), alt: '', decoding: 'async', style: `object-position:${m.face || '50% 30%'}` });
+    img.addEventListener('error', () => img.replaceWith(blank()), { once: true });
+    return img;
+  }
   function renderLead(hosts, sum) {
-    const top = [...hosts].sort((a, b) => b.revenue - a.revenue).slice(0, 5), max = top.length ? top[0].revenue : 0;
-    if (!top.length || !max) return $('#lead').replaceChildren(empty());
-    $('#lead').replaceChildren(h('div', { class: 'lead' }, top.map(r => h('button', { class: 'lr', type: 'button', title: `รายได้ ${full(r.revenue)} · ค่าโฆษณา ${full(r.ads)}`, onclick: () => openHost(r.name) },
-      avatar(r.name), h('span', { class: 'nm' }, r.name),
-      h('span', { class: 'bars' }, h('i', { style: `width:${r.revenue / max * 100}%` }), h('i', { class: 'a', style: `width:${r.ads / max * 100}%` })),
-      h('span', { class: 'rv' }, compact(r.revenue)), h('span', { class: 'sh' }, share(r.revenue / sum.revenue))))));
+    const top = [...hosts].sort((a, b) => b.revenue - a.revenue).slice(0, 5);
+    if (!top.length || !top[0].revenue) return $('#lead').replaceChildren(empty());
+    $('#lead').replaceChildren(h('div', { class: 'lead' }, top.map((r, i) => h('button', { class: 'lc', type: 'button', title: `รายได้ ${full(r.revenue)} · ค่าโฆษณา ${full(r.ads)}`, onclick: () => openHost(r.name) },
+      h('span', { class: 'ph0' }, portrait(r.name), h('span', { class: 'rank' }, i + 1)),
+      h('span', { class: 'nm' }, r.name), h('span', { class: 'rv' }, compact(r.revenue)), h('span', { class: 'sh' }, share(r.revenue / sum.revenue))))));
   }
 
   function renderHosts(hosts, sum) {
@@ -404,52 +422,96 @@
     put(el, table([{ key: 'title', label: 'วันที่', foot: 'รวม', cell: r => r.title }, { key: 'lives', label: 'ไลฟ์', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full }], [...data].reverse(), total(rows)));
   }
 
-  /* ---------- one host ---------- */
-  const dlg = $('#dlg');
-  function openHost(name) { state.open = name; writeHash(); renderHost(); }
-  function closeHost() { state.open = null; writeHash(); if (dlg.open) dlg.close(); }
-  dlg.addEventListener('close', () => { if (state.open) { state.open = null; writeHash(); } hideTip(); });
-  dlg.addEventListener('click', e => { if (e.target === dlg) closeHost(); });
-  function renderHost() {
-    const name = state.open;
-    if (!name) return;
-    if (!state.rows.some(r => r.host === name)) { if (state.rows.length) closeHost(); return; }
-    const [from, to] = range(), all = select(from, to, true), rows = all.filter(r => r.host === name), pr = previous(from, to);
-    const order = groupBy(all, 'host').sort((a, b) => b.revenue - a.revenue).map(g => g.name), at = order.indexOf(name);
-    const go = n => { const x = order[(at + n + order.length) % order.length]; if (x) openHost(x); };
-    const data = buckets(rows, from, to);
-    const m = info(name), pic = m.photo ? h('img', { class: 'pic', src: asset(`assets/hosts/${m.photo}.webp`), alt: name }) : h('div', { class: 'pic', 'aria-hidden': 'true' }, initials(name));
-    if (m.photo) pic.addEventListener('error', () => pic.replaceWith(h('div', { class: 'pic' }, initials(name))), { once: true });
-    const job = [...new Set(state.rows.filter(r => r.host === name).slice(-1).map(r => r.job))][0];
-    const body = h('div', { class: 'body' });
-    const focusId = dlg.contains(document.activeElement) ? document.activeElement.dataset.f : null;
-    const ib = (f, ic, label, fn, off) => h('button', { class: 'btn icon', type: 'button', 'data-f': f, title: label, 'aria-label': label, onclick: fn, disabled: off }, icon(ic));
-    const same = dlg.open && dlg.dataset.name === name;
-    const sheet = h('div', { class: 'sheet', style: dlg.open ? 'animation:none' : '' },
-      h('div', { class: 'hero' + (same ? '' : ' fade') }, pic,
-        h('div', {}, h('h2', { id: 'dlgName' }, m.alias || name),
-          h('div', { class: 'tags' }, [m.alias && `ในชีต: ${name}`, m.level, job, at >= 0 && `อันดับ ${at + 1} จาก ${order.length}`, rangeText(from, to)].filter(Boolean).map(t => h('span', { class: 'tag' }, t)))),
-        h('div', { class: 'end' }, ib('prev', 'chevron-left', 'คนก่อนหน้า', () => go(at < 0 ? 0 : -1), order.length < 2), ib('next', 'chevron-right', 'คนถัดไป', () => go(1), order.length < 2), ib('close', 'x', 'ปิด', closeHost))),
-      h('div', { class: 'kpis' }, kpiCards('host-', total(rows), pr && total(select(...pr, true).filter(r => r.host === name)))),
-      h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'รายได้และค่าโฆษณา' + (data[0]?.monthly ? 'รายเดือน' : 'รายวัน')), h('div', { class: 'end legend' }, h('span', {}, h('i', { style: 'background:var(--clay)' }), 'รายได้'), h('span', {}, h('i', { style: 'background:var(--gold)' }), 'ค่าโฆษณา'))), body),
-      h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'ผลงานแยกตามห้อง')), h('div', { class: 'scroll' }, rows.length ? table([
-        { key: 'name', label: 'ห้อง', foot: 'รวม', cell: r => r.name }, { key: 'hour', label: 'ชั่วโมง', fmt: full }, { key: 'ctr', label: 'LIVE CTR', fmt: pct }, { key: 'ctor', label: 'CTOR', fmt: pct },
-        { key: 'sold', label: 'ชิ้น', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full },
-        { key: 'follow', label: 'Follow rate', fmt: pct }, { key: 'retention', label: 'Retention (วิ)', fmt: full }
-      ], groupBy(rows, 'room').sort((a, b) => b.revenue - a.revenue), total(rows)) : null)));
-    for (const box of charts.keys()) if (dlg.contains(box)) { ro.unobserve(box); charts.delete(box); }
-    dlg.dataset.name = name;
-    dlg.replaceChildren(sheet);
-    if (!dlg.open) dlg.showModal();
-    const f = sheet.querySelector(`[data-f="${focusId || 'close'}"]`);
-    if (f && !f.disabled) f.focus({ preventScroll: true });
-    if (data.length && rows.length) chart(body, data, null);
-    else body.replaceChildren(h('div', { class: 'empty' }, 'ไม่มีไลฟ์ในช่วงที่เลือก'));
+  /* ---------- hosts: everyone, then one person ---------- */
+  function openHost(name) { state.open = name; writeHash(true); render(); scrollTo(0, 0); }
+  function closeHost() { state.open = null; writeHash(true); render(); }
+  function goPage(p) { state.page = p; state.open = null; writeHash(true); render(); }
+
+  const SKILLS = [['gmvh', 'GMV/ชม.', compact], ['ctr', 'LIVE CTR', pct], ['ctor', 'CTOR', pct], ['roas', 'ROAS', times]];
+  // How far above or below the whole team, for the same dates and filters.
+  const versus = (t, team, k) => t[k] == null || !team[k] ? null : t[k] / team[k] - 1;
+  const tone = d => d >= .05 ? 'good' : d <= -.05 ? 'bad' : 'near'; // within 5% counts as the same as the team
+  function strengths(t, team) {
+    if (t.lives < 3) return ['ไลฟ์ยังน้อย', ''];
+    const top = SKILLS.map(([k, label]) => [versus(t, team, k), label]).filter(x => x[0] != null && x[0] >= .05).sort((a, b) => b[0] - a[0]);
+    return top.length ? ['เด่น ' + top.slice(0, 2).map(x => x[1]).join(', '), 'good'] : ['ยังไม่มีด้านที่เด่นกว่าทีม', ''];
   }
-  dlg.addEventListener('keydown', e => {
-    if (e.target.classList.contains('hit')) return;
-    if (e.key === 'ArrowLeft') dlg.querySelector('[data-f=prev]').click();
-    if (e.key === 'ArrowRight') dlg.querySelector('[data-f=next]').click();
+  const signed = d => `${d >= 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(0)}%`;
+  const WORD = { good: 'สูงกว่าทีม', bad: 'ต่ำกว่าทีม', near: 'ใกล้เคียงทีม' };
+  const mark = d => d == null || tone(d) === 'near' ? null : h('span', { class: 'mk ' + tone(d) }, icon(d >= 0 ? 'arrow-up' : 'arrow-down'), h('span', { class: 'sr' }, WORD[tone(d)]));
+
+  const RANKS = [['revenue', 'รายได้'], ...SKILLS.map(([k, t]) => [k, t])];
+  function renderGallery(rows, from, to) {
+    const el = $('#p-hosts'), team = total(select(from, to, true)), pr = previous(from, to), before = new Map(pr ? groupBy(select(...pr), 'host').map(g => [g.name, g]) : []);
+    const list = groupBy(rows, 'host').sort(byKey({ key: state.rank, dir: -1 }));
+    const old = el.querySelector('.gal'), top = old ? old.scrollTop : 0, held = document.activeElement?.dataset?.r;
+    const bar = segment(RANKS, state.rank, k => { state.rank = k; el.querySelector('.gal').scrollTop = 0; render(); }, 'r');
+    el.replaceChildren(
+      h('div', { class: 'gbar' }, h('h2', {}, `โฮสต์ ${list.length} คน`), h('span', { class: 'sub' }, 'ลูกศรเทียบกับค่าเฉลี่ยทีม'), h('div', { class: 'end' }, h('span', { class: 'sub' }, 'เรียงตาม'), bar)),
+      list.length ? h('div', { class: 'gal scroll' }, list.map((g, i) => {
+        const p = before.get(g.name), [text, good] = strengths(g, team);
+        return h('button', { class: 'card gc', type: 'button', onclick: () => openHost(g.name) },
+          h('span', { class: 'ph0' }, portrait(g.name), h('span', { class: 'rank' }, i + 1)),
+          h('span', { class: 'gi' },
+            h('span', { class: 'gn' }, h('b', {}, g.name), h('small', {}, `${g.lives} ไลฟ์`)),
+            h('span', { class: 'gr' }, h('b', {}, compact(g.revenue)), pr ? (p && p.revenue ? delta(g.revenue, p.revenue, 1) : h('small', {}, 'ไม่มีช่วงก่อนหน้า')) : null),
+            h('span', { class: 'gs' }, SKILLS.map(([k, t, f]) => h('span', {}, h('small', {}, t), h('span', { class: 'num' }, f(g[k]), mark(versus(g, team, k)))))),
+            h('span', { class: 'gw ' + good }, text)));
+      })) : h('div', { class: 'card body' }, empty()));
+    const now = el.querySelector('.gal');
+    if (now) now.scrollTop = top;
+    if (held) el.querySelector(`[data-r="${held}"]`)?.focus({ preventScroll: true });
+    placeInk(bar);
+  }
+
+  function renderPerson(from, to) {
+    const el = $('#p-person'), name = state.open, all = select(from, to, true), rows = all.filter(r => r.host === name), pr = previous(from, to);
+    const t = total(rows), team = total(all), list = groupBy(all, 'host').sort((a, b) => b.revenue - a.revenue), at = list.findIndex(g => g.name === name);
+    const data = buckets(rows, from, to), m = info(name), [text, good] = strengths(t, team), body = h('div', { class: 'body' });
+    const last = state.rows.reduce((x, r) => r.host === name && (!x || r.date >= x.date) ? r : x, null);
+    const step = n => { const x = list[(at + n + list.length) % list.length]; if (x) openHost(x.name); };
+    const nav = (id, ic, label, fn) => h('button', { class: 'btn icon', type: 'button', 'data-f': id, title: label, 'aria-label': label, onclick: fn, disabled: !list.length }, icon(ic));
+    const held = document.activeElement?.dataset?.f, oldStrip = el.querySelector('.faces'), left = oldStrip ? oldStrip.scrollLeft : 0, same = el.dataset.name === name;
+    for (const box of charts.keys()) if (el.contains(box)) { ro.unobserve(box); charts.delete(box); }
+    el.dataset.name = name;
+    el.replaceChildren(
+      h('div', { class: 'strip' }, h('button', { class: 'btn', type: 'button', 'data-f': 'back', onclick: closeHost }, icon('arrow-left'), 'กลับ'),
+        h('div', { class: 'faces scroll' }, list.map(g => h('button', { class: 'fc', type: 'button', 'aria-current': g.name === name ? 'true' : null, 'data-f': 'h-' + g.name, title: g.name, onclick: () => openHost(g.name) }, avatar(g.name, 'l'), h('span', {}, g.name)))),
+        nav('prev', 'chevron-left', 'คนก่อนหน้า', () => step(at < 0 ? 0 : -1)), nav('next', 'chevron-right', 'คนถัดไป', () => step(1))),
+      h('div', { class: 'person' },
+        h('div', { class: 'card bio' + (same ? '' : ' fade') }, portrait(name),
+          h('div', { class: 'bt' }, h('h2', {}, m.alias || name),
+            h('div', { class: 'tags' }, [m.alias && `ในชีต: ${name}`, m.level, last && last.job].filter(Boolean).map(x => h('span', { class: 'tag' }, x))),
+            h('div', { class: 'facts' }, h('div', {}, h('b', {}, at < 0 ? '–' : String(at + 1)), h('span', {}, `อันดับรายได้ จาก ${list.length}`)),
+              h('div', {}, h('b', {}, compact(t.lives ? t.revenue / t.lives : null)), h('span', {}, 'รายได้เฉลี่ยต่อไลฟ์'))),
+            rows.length ? h('span', { class: 'gw ' + good }, text) : null)),
+        h('div', { class: 'pm' },
+          h('div', { class: 'kpis' }, kpiCards('host-' + name, t, pr && total(select(...pr, true).filter(r => r.host === name)))),
+          h('div', { class: 'pr' },
+            h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'รายได้และค่าโฆษณา' + (data[0]?.monthly ? 'รายเดือน' : 'รายวัน')), h('div', { class: 'end legend' }, h('span', {}, h('i', { style: 'background:var(--clay)' }), 'รายได้'), h('span', {}, h('i', { style: 'background:var(--gold)' }), 'ค่าโฆษณา'))), body),
+            h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'เทียบกับทีม'), h('span', { class: 'sub end' }, 'เส้นกลาง = ค่าเฉลี่ยทีม')),
+              h('div', { class: 'vs' }, SKILLS.map(([k, label, f]) => {
+                const d = versus(t, team, k), half = d == null ? 0 : Math.min(1, Math.abs(d)) * 50;
+                return h('div', { class: 'vr' }, h('div', { class: 'vt' }, h('span', {}, label), h('b', { class: 'num' }, f(t[k])), d == null ? null : h('span', { class: 'dv ' + tone(d), title: WORD[tone(d)] }, tone(d) === 'near' ? null : icon(d >= 0 ? 'arrow-up' : 'arrow-down'), signed(d))),
+                  h('div', { class: 'vb' }, d == null ? null : h('i', { class: tone(d), style: `width:${half}%;${d >= 0 ? 'left' : 'right'}:50%` })), h('small', {}, `ทีม ${f(team[k])}`));
+              })))),
+          h('section', { class: 'card panel rooms' }, h('div', { class: 'ph' }, h('h2', {}, 'ผลงานแยกตามห้อง')), h('div', { class: 'scroll' }, rows.length ? table([
+            { key: 'name', label: 'ห้อง', foot: 'รวม', cell: r => r.name }, { key: 'lives', label: 'ไลฟ์', fmt: full }, { key: 'hour', label: 'ชั่วโมง', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'sold', label: 'ชิ้น', fmt: full },
+            { key: 'gmvh', label: 'GMV/ชม.', fmt: full }, { key: 'ctr', label: 'LIVE CTR', fmt: pct }, { key: 'ctor', label: 'CTOR', fmt: pct }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full }, { key: 'roas', label: 'ROAS', fmt: times },
+            ...(t.follow == null ? [] : [{ key: 'follow', label: 'Follow rate', fmt: pct }]), ...(t.retention == null ? [] : [{ key: 'retention', label: 'Retention (วิ)', fmt: full }])
+          ], groupBy(rows, 'room').sort((a, b) => b.revenue - a.revenue), t) : null)))));
+    if (rows.length && data.length) chart(body, data, null);
+    else body.replaceChildren(h('div', { class: 'empty' }, 'ไม่มีไลฟ์ในช่วงที่เลือก'));
+    const strip = el.querySelector('.faces'), me = strip.querySelector('[aria-current]');
+    strip.scrollLeft = left;
+    if (me && !same) strip.scrollLeft = me.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + me.offsetWidth / 2;
+    if (held) [...el.querySelectorAll('[data-f]')].find(x => x.dataset.f === held)?.focus({ preventScroll: true });
+  }
+  document.addEventListener('keydown', e => {
+    if (!state.open || openMenu || e.target.closest?.('input,.hit')) return;
+    if (e.key === 'ArrowLeft') $('#p-person [data-f=prev]')?.click();
+    else if (e.key === 'ArrowRight') $('#p-person [data-f=next]')?.click();
+    else if (e.key === 'Escape') closeHost();
   });
 
   /* ---------- filters ---------- */
@@ -508,7 +570,7 @@
       const draw = q => {
         const hit = names.filter(n => !q || (n + ' ' + (info(n).alias || '')).toLowerCase().includes(q));
         list.replaceChildren(...(q ? [] : [option(all, !state.f[key].length, () => { state.f[key] = []; draw(''); update(); })]),
-          ...hit.map(n => option(n, state.f[key].includes(n), e => { const el = e.currentTarget; toggle(key, n); el.setAttribute('aria-checked', state.f[key].includes(n)); if (!q) list.firstChild.setAttribute('aria-checked', !state.f[key].length); }, key === 'host' ? avatar(n, 's') : null, `${inRange.get(n) || 0} ไลฟ์`)));
+          ...hit.map(n => option(n, state.f[key].includes(n), e => { const el = e.currentTarget; toggle(key, n); el.setAttribute('aria-checked', state.f[key].includes(n)); if (!q) list.firstChild.setAttribute('aria-checked', !state.f[key].length); }, key === 'host' ? avatar(n) : null, `${inRange.get(n) || 0} ไลฟ์`)));
         if (!hit.length) list.append(h('p', { style: 'padding:14px;color:var(--ink2)' }, 'ไม่พบชื่อนี้'));
       };
       if (key === 'host') menu.append(h('label', { class: 'find' }, icon('search'), h('input', { type: 'text', placeholder: 'ค้นหาชื่อ', 'aria-label': 'ค้นหาชื่อโฮสต์', oninput: e => draw(e.target.value.trim().toLowerCase()) })));
@@ -529,14 +591,24 @@
   $('#reset').addEventListener('click', reset);
   $('#asTable').addEventListener('click', () => { state.table = !state.table; const el = $('#daily'), c = el.querySelector('.chart'); if (c) { ro.unobserve(c); charts.delete(c); } el.replaceChildren(); render(); });
 
-  const seg = $('#grpSeg'), ink = h('span', { class: 'ink' });
-  seg.append(ink, ...[['room', 'ห้อง'], ['job', 'ประเภทงาน']].map(([k, t]) => h('button', { type: 'button', 'data-g': k, onclick: () => { state.group = k; $('#groups').scrollTop = 0; render(); } }, t)));
-  function moveInk() {
-    for (const b of seg.querySelectorAll('button')) {
-      const on = b.dataset.g === state.group;
-      b.setAttribute('aria-pressed', on);
-      if (on) { ink.style.width = b.offsetWidth + 'px'; ink.style.transform = `translateX(${b.offsetLeft}px)`; }
+  function fillSegment(el, items, cur, pick, attr) {
+    el.append(h('span', { class: 'ink' }), ...items.map(([k, t, ic]) => h('button', { type: 'button', ['data-' + attr]: k, 'data-v': k, 'aria-pressed': String(k === cur), onclick: () => pick(k) }, ic && icon(ic), t)));
+    return el;
+  }
+  function segment(...a) { return fillSegment(h('div', { class: 'seg' }), ...a); }
+  function placeInk(el, cur) {
+    for (const b of el.querySelectorAll('button')) {
+      if (cur !== undefined) b.setAttribute('aria-pressed', String(b.dataset.v === cur));
+      if (b.getAttribute('aria-pressed') === 'true' && b.offsetWidth) { el.firstChild.style.width = b.offsetWidth + 'px'; el.firstChild.style.transform = `translateX(${b.offsetLeft}px)`; }
     }
+  }
+  const seg = fillSegment($('#grpSeg'), [['room', 'ห้อง'], ['job', 'ประเภทงาน']], state.group, k => { state.group = k; $('#groups').scrollTop = 0; render(); }, 'g');
+  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users']], 'overview', goPage, 'p');
+  function moveInk() {
+    placeInk(seg, state.group);
+    placeInk(nav, state.open ? 'hosts' : state.page);
+    const g = $('#p-hosts .seg');
+    if (g) placeInk(g);
   }
   addEventListener('resize', moveInk);
   document.fonts?.ready.then(moveInk);
@@ -548,10 +620,17 @@
     setDateLabel(preset ? `${preset[1]} · ${rangeText(from, to)}` : rangeText(from, to), f.preset !== 'month');
     for (const k in setLabel) setLabel[k](!f[k].length ? NAMES[k][0] : f[k].length === 1 ? f[k][0] : `${f[k].length} ${NAMES[k][1]}`, !!f[k].length);
     $('#reset').hidden = f.preset === 'month' && !f.host.length && !f.room.length && !f.job.length;
-    const rows = select(from, to), sum = renderKpis(rows, from, to), hosts = groupBy(rows, 'host');
+    if (state.open && state.rows.length && !state.rows.some(r => r.host === state.open)) { state.open = null; writeHash(); }
+    const view = state.open ? 'person' : state.page;
+    for (const p of ['overview', 'hosts', 'person']) $('#p-' + p).hidden = p !== view;
+    $('#f-host').hidden = view === 'person';
+    moveInk(); hideTip();
+    if (view === 'person') return renderPerson(from, to);
+    const rows = select(from, to);
+    if (view === 'hosts') return renderGallery(rows, from, to);
+    const sum = renderKpis(rows, from, to), hosts = groupBy(rows, 'host');
     renderDaily(rows, from, to); renderLead(hosts, sum); renderHosts(hosts, sum); renderGroups(rows, sum);
     if (!hosts.length) $('#hostSub').textContent = '';
-    moveInk(); renderHost();
   }
   function renderStatus() {
     const el = $('#status'), t = state.savedAt && new Date(state.savedAt);
@@ -628,7 +707,8 @@
   setInterval(() => { if (!document.hidden && Date.now() - lastTry >= (state.failed ? 60000 : every)) refresh(); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastTry > 60000) refresh(); });
   addEventListener('online', refresh);
-  addEventListener('hashchange', () => { readHash(); if (!state.open && dlg.open) dlg.close(); render(); });
+  addEventListener('popstate', () => { readHash(); render(); });
+  addEventListener('hashchange', () => { readHash(); render(); });
   addEventListener('scroll', hideTip, true);
 
   readHash();
