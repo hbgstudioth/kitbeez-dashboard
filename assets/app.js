@@ -66,11 +66,15 @@
     ['all', 'ทั้งหมด', () => [state.rows.reduce((m, r) => r.date < m ? r.date : m, today()), today()]]
   ];
 
+  const CMP_BY = [['host', 'คนไลฟ์'], ['room', 'ห้อง']];
+  const CMP_VS = [['room', 'ห้อง'], ['week', 'รายวีค'], ['month', 'รายเดือน'], ['dow', 'วันในสัปดาห์']];
+  const CMP_M = [['revenue', 'รายได้', compact], ['gmvh', 'GMV/ชม.', compact], ['ctor', 'CTOR', pct1], ['adShare', '% แอด', pct1], ['roas', 'ROAS', n => n == null ? '–' : n.toFixed(1) + 'x']];
+
   /* ---------- state ---------- */
   const DEFAULT = { preset: 'month', from: '', to: '', host: [], room: [], job: [] };
   const state = {
     rows: [], savedAt: 0, live: false, failed: false, loading: false,
-    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, chart: 'line', open: null, page: 'overview', rank: 'revenue'
+    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, chart: 'line', open: null, page: 'overview', rank: 'revenue', cmp: { by: 'host', vs: 'room', m: 'gmvh', sort: null }
   };
 
   function range() {
@@ -85,13 +89,17 @@
     for (const k of ['host', 'room', 'job']) f[k] = q.getAll(k);
     state.f = f;
     state.open = q.get('view');
-    state.page = q.get('page') === 'hosts' ? 'hosts' : 'overview';
+    state.page = ['hosts', 'compare'].includes(q.get('page')) ? q.get('page') : 'overview';
+    const pick = (k, list, or) => list.some(x => x[0] === q.get(k)) ? q.get(k) : or;
+    state.cmp = { by: pick('by', CMP_BY, 'host'), vs: pick('vs', CMP_VS, 'room'), m: pick('m', CMP_M, 'gmvh'), sort: null };
+    if (state.cmp.by === 'room' && state.cmp.vs === 'room') state.cmp.vs = 'week';
   }
   function writeHash(push) {
     const q = new URLSearchParams(), f = state.f;
     if (!f.preset) q.set('d', f.from + '~' + f.to); else if (f.preset !== 'month') q.set('p', f.preset);
     for (const k of ['host', 'room', 'job']) f[k].forEach(v => q.append(k, v));
-    if (state.page === 'hosts') q.set('page', 'hosts');
+    if (state.page !== 'overview') q.set('page', state.page);
+    if (state.page === 'compare') for (const k of ['by', 'vs', 'm']) q.set(k, state.cmp[k]);
     if (state.open) q.set('view', state.open);
     const t = q.toString();
     history[push ? 'pushState' : 'replaceState'](null, '', t ? '#' + t : location.pathname + location.search);
@@ -500,6 +508,73 @@
     placeInk(bar);
   }
 
+  /* ---------- compare: people or rooms down the side, rooms or time across ---------- */
+  const monday = d => addDays(d, -((utc(d).getUTCDay() + 6) % 7));
+  function comparePlan(from, to) {
+    const { vs } = state.cmp, end = to < today() ? to : today();
+    if (vs === 'week' || vs === 'month') {
+      const cols = [], first = state.rows.reduce((m, r) => r.date < m ? r.date : m, end);
+      let a = vs === 'week' ? monday(end) : monthStart(end);
+      for (let i = 0; i < (vs === 'week' ? 8 : 7); i++) {
+        const z = vs === 'week' ? addDays(a, 6) : monthEnd(a), last = z < end ? z : end, start = a;
+        if (z < first) break;
+        cols.unshift({ from: a, to: last, label: vs === 'week' ? rangeText(a, z) : mon(a), title: rangeText(a, last), has: r => r.date >= start && r.date <= last });
+        a = vs === 'week' ? addDays(a, -7) : monthStart(prevMonth(a));
+      }
+      const now = cols[cols.length - 1], was = cols[cols.length - 2];
+      // The newest period may still be running, so compare it with the same number of days of the one before.
+      const cut = was && [was.from, [addDays(was.from, span(now.from, now.to) - 1), was.to].sort()[0]];
+      if (cut && now.to === (vs === 'week' ? addDays(now.from, 6) : monthEnd(now.from))) cut[1] = was.to;
+      return { cols, rows: select(cols[0].from, end), cut, now, time: true };
+    }
+    const rows = select(from, to);
+    // Campaign days (10.10, 11.11, 12.12) would make whichever weekday they fall on look strong.
+    if (vs === 'dow') return { rows: rows.filter(r => r.date.slice(5, 7) !== r.date.slice(8)), cols: [1, 2, 3, 4, 5, 6, 0].map(n => ({ label: DOW[n], title: 'วัน' + DOW[n], has: r => utc(r.date).getUTCDay() === n })) };
+    return { rows, cols: [...new Set(rows.filter(r => r.revenue > 0).map(r => r.room))].sort().map(n => ({ label: n, title: n, has: r => r.room === n })) };
+  }
+  function renderCompare(from, to) {
+    const el = $('#p-compare'), c = state.cmp, [, name, fmt] = CMP_M.find(x => x[0] === c.m), rate = c.m !== 'revenue';
+    const { cols, rows, cut, now, time } = comparePlan(from, to);
+    const split = rs => ({ lives: rs.length, all: total(rs), cells: cols.map(k => total(rs.filter(k.has))),
+      ...(cut ? gap(total(rs.filter(now.has)), total(rs.filter(r => r.date >= cut[0] && r.date <= cut[1]))) : {}) });
+    const gap = (a, b) => ({ d: a[c.m] && b[c.m] ? a[c.m] / b[c.m] - 1 : null, dim: rate && (a.lives < 3 || b.lives < 3) });
+    const by = new Map();
+    for (const r of rows) by.has(r[c.by]) ? by.get(r[c.by]).push(r) : by.set(r[c.by], [r]);
+    let list = [...by].map(([n, rs]) => ({ name: n, ...split(rs) }));
+    if (c.by === 'room') list = list.filter(x => x.all.revenue > 0);
+    if (time) list = list.filter(x => x.cells.slice(-3).some(t => t.lives));
+    const few = t => rate && t.lives < 3, val = t => t.lives ? t[c.m] : null;
+    const sort = c.sort || { key: 'all', dir: -1 };
+    const at = x => { const t = sort.key === 'all' ? x.all : x.cells[+sort.key.slice(1)]; return sort.key === 'name' ? x.name : sort.key === 'd' ? x.d : val(t); };
+    const thin = x => sort.key !== 'name' && sort.key !== 'd' && few(sort.key === 'all' ? x.all : x.cells[+sort.key.slice(1)]);
+    list = list.map(x => ({ ...x, k: at(x), z: thin(x) && at(x) != null })).sort((a, b) => a.z !== b.z && a.k != null && b.k != null ? a.z - b.z : byKey({ key: 'k', dir: sort.dir })(a, b));
+    const seen = list.flatMap(x => x.cells).filter(t => val(t) != null && !few(t)).map(val).sort((a, b) => a - b), top = seen.length ? seen[Math.floor((seen.length - 1) * .95)] : 0;
+    const heat = t => { const v = val(t); return h('span', { class: 'ht' + (few(t) ? ' few' : ''), title: t.lives ? `${t.lives} ไลฟ์ · ${full(t.hour)} ชม. · รายได้ ${full(t.revenue)}` : 'ไม่มีไลฟ์', style: v && top && !few(t) ? `background:rgba(168,82,45,${(.04 + .4 * Math.min(1, v / top)).toFixed(3)})` : null }, fmt(v)); };
+    const change = ({ d, dim }) => d == null ? '–' : h('span', { class: 'delta ' + (dim ? 'few' : c.m === 'adShare' || Math.abs(d) < .0005 ? '' : d > 0 ? 'good' : 'bad') }, icon(d >= 0 ? 'arrow-up-right' : 'arrow-down-right'), h('b', {}, signed(d)));
+    const sum = split(rows), old = i => time && i < cols.length - 3;
+    const T = [{ key: 'name', label: c.by === 'host' ? 'คนไลฟ์' : 'ห้อง', foot: 'ทั้งทีม', cell: x => c.by === 'host' ? h('span', { class: 'who' }, avatar(x.name, 's'), h('span', {}, x.name)) : x.name },
+      ...cols.map((k, i) => ({ key: 'c' + i, wide: old(i), label: k.label, foot: fmt(val(sum.cells[i])), cell: x => heat(x.cells[i]) })),
+      ...(cut ? [{ key: 'd', label: 'เปลี่ยน', foot: change(sum), cell: change }] : []),
+      { key: 'all', wide: time, label: rate ? 'เฉลี่ย' : 'รวม', foot: fmt(val(sum.all)), cell: x => fmt(val(x.all)) }];
+    if (c.m === 'adShare' || c.m === 'roas') T[T.length - 1].label = 'รวม';
+    const set = (k, v) => { c[k] = v; c.sort = null; if (c.by === 'room' && c.vs === 'room') c.vs = k === 'by' ? 'week' : 'room', k === 'vs' && (c.by = 'host'); update(); };
+    const running = cut && now.to === today();
+    const best = cols.map((k, i) => [val(sum.cells[i]), k.label, sum.cells[i]]).filter(x => x[0] != null && x[2].lives >= 3 && !(running && x[2] === sum.cells[cols.length - 1])).sort((a, b) => b[0] - a[0]);
+    const note = best.length > 1 ? `ทั้งทีม ${name} สูงสุด ${best[0][1]} (${fmt(best[0][0])}) ต่ำสุด ${best[best.length - 1][1]} (${fmt(best[best.length - 1][0])})` : '';
+    const held = document.activeElement?.dataset, hold = held && ['x', 'y', 'z', 'k'].map(a => held[a] && `[data-${a}="${held[a]}"]`).find(Boolean), was = el.querySelector('.scroll'), y = was ? was.scrollTop : 0;
+    const segs = [segment(CMP_BY, c.by, k => set('by', k), 'x'), segment(CMP_VS, c.vs, k => set('vs', k), 'y'), segment(CMP_M.map(x => x.slice(0, 2)), c.m, k => set('m', k), 'z')];
+    el.replaceChildren(
+      h('div', { class: 'gbar cbar' }, h('label', {}, h('span', {}, 'เทียบ'), segs[0]), h('label', {}, h('span', {}, 'แยกตาม'), segs[1]), h('label', { class: 'last' }, h('span', {}, 'ดูค่า'), segs[2])),
+      h('section', { class: 'card panel cmp n' + cols.length + (time ? ' time' : '') },
+        h('div', { class: 'ph' }, h('h2', {}, `${name} ${c.by === 'host' ? 'ของคนไลฟ์' : 'ของแต่ละห้อง'} แยกตาม${{ room: 'ห้อง', week: 'สัปดาห์', month: 'เดือน', dow: 'วันในสัปดาห์' }[c.vs]}`), h('span', { class: 'sub' }, note)),
+        list.length ? h('div', { class: 'scroll' }, table(T, list, sum.all, { sort, onSort: k => { c.sort = { key: k, dir: sort.key === k ? -sort.dir : k === 'name' ? 1 : -1 }; render(); }, onRow: c.by === 'host' ? x => openHost(x.name) : null })) : empty(),
+        h('p', { class: 'hint' }, [c.m === 'adShare' ? 'สีเข้ม = ใช้แอดมากเมื่อเทียบยอดขาย' : 'สีเข้ม = ค่าสูง', rate && 'ตัวเลขจาง = ไลฟ์ไม่ถึง 3 ครั้ง', cut && `เปลี่ยน = ${rangeText(now.from, now.to)} เทียบ ${rangeText(...cut)}`, time && c.by === 'host' && 'แสดงคนที่ไลฟ์ใน 3 ช่วงล่าสุด', c.vs === 'dow' && 'ไม่รวมวันแคมเปญ เช่น 12.12'].filter(Boolean).join(' · '))));
+    const box = el.querySelector('.scroll');
+    if (box) box.scrollTop = y;
+    segs.forEach(x => placeInk(x));
+    if (hold) el.querySelector(hold)?.focus({ preventScroll: true });
+  }
+
   function renderPerson(from, to) {
     const el = $('#p-person'), name = state.open, all = select(from, to, true), rows = all.filter(r => r.host === name), pr = previous(from, to);
     const t = total(rows), team = total(all), list = groupBy(all, 'host').sort((a, b) => b.revenue - a.revenue), at = list.findIndex(g => g.name === name);
@@ -667,15 +742,14 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
   }
   const seg = fillSegment($('#grpSeg'), [['room', 'ห้อง'], ['job', 'ประเภทงาน']], state.group, k => { state.group = k; $('#groups').scrollTop = 0; render(); }, 'g');
   const viewSeg = fillSegment($('#viewSeg'), [...CHARTS, ['table', 'ตาราง', 'table-2']], 'line', pickView, 'w');
-  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users']], 'overview', goPage, 'p');
+  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users'], ['compare', 'เปรียบเทียบ', 'scale']], 'overview', goPage, 'p');
   function moveInk() {
     placeInk(seg, state.group);
     placeInk(viewSeg, state.table ? 'table' : state.chart);
     const own = $('#p-person .icons');
     if (own) placeInk(own, state.chart);
-    placeInk(nav, state.open ? 'hosts' : state.page);
-    const g = $('#p-hosts .seg');
-    if (g) placeInk(g);
+    placeInk(nav, state.open && state.page === 'overview' ? 'hosts' : state.page);
+    for (const g of document.querySelectorAll('#p-hosts .seg,#p-compare .seg')) placeInk(g);
   }
   addEventListener('resize', moveInk);
   document.fonts?.ready.then(moveInk);
@@ -691,10 +765,11 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
     $('#reset').hidden = f.preset === 'month' && !f.host.length && !f.room.length && !f.job.length;
     if (state.open && state.rows.length && !state.rows.some(r => r.host === state.open)) { state.open = null; writeHash(); }
     const view = state.open ? 'person' : state.page;
-    for (const p of ['overview', 'hosts', 'person']) $('#p-' + p).hidden = p !== view;
+    for (const p of ['overview', 'hosts', 'compare', 'person']) $('#p-' + p).hidden = p !== view;
     $('#f-host').hidden = view === 'person';
     moveInk(); hideTip();
     if (view === 'person') return renderPerson(from, to);
+    if (view === 'compare') return renderCompare(from, to);
     const rows = select(from, to);
     if (view === 'hosts') return renderGallery(rows, from, to);
     const sum = renderKpis(rows, from, to), hosts = groupBy(rows, 'host');
