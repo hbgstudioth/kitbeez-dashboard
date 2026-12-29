@@ -69,7 +69,7 @@
   const DEFAULT = { preset: 'month', from: '', to: '', host: [], room: [], job: [] };
   const state = {
     rows: [], savedAt: 0, live: false, failed: false, loading: false,
-    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, open: null, page: 'overview', rank: 'revenue'
+    f: structuredClone(DEFAULT), sort: { key: 'revenue', dir: -1 }, group: 'room', table: false, chart: 'line', open: null, page: 'overview', rank: 'revenue'
   };
 
   function range() {
@@ -234,10 +234,11 @@
     const topPad = small ? 34 : 18, gap = small ? 38 : 24, plot = H - bottom - topPad - gap;
     const hR = Math.round(plot * .68), hA = plot - hR, y0R = topPad + hR, y0A = y0R + gap + hA;
     const band = (W - left - right) / data.length, size = small ? 10.5 : Math.max(10, Math.min(12, 10 * (band - 1.5) / widthOf(daily ? '888K' : '88.8M', 10)));
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'กราฟเส้นรายได้และค่าโฆษณา' });
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `กราฟ${state.chart === 'bar' ? 'แท่ง' : 'เส้น'}รายได้และค่าโฆษณา` });
     const dots = data.map(() => []), best = data.reduce((m, d, i) => d.revenue > data[m].revenue ? i : m, 0);
     const mid = i => left + band * (i + .5);
     if (daily) data.forEach((d, i) => { const w = utc(d.from).getUTCDay(); if (w === 0 || w === 6) svg.append(s('rect', { class: 'wk', x: left + band * i, y: topPad - 14, width: band + .5, height: H - topPad + 14 })); });
+    data.forEach((d, i) => { if (i) svg.append(s('line', { class: 'col', x1: left + band * i, x2: left + band * i, y1: topPad - 14, y2: H })); });
     const cross = s('line', { class: 'cross', y1: topPad - 10, y2: y0A });
     svg.append(cross);
     const panel = (key, y0, ph, cls, name) => {
@@ -245,13 +246,23 @@
       const Y = d => y0 - Math.max(0, d[key]) / max * ph, ya = y0 - avg / max * ph;
       svg.append(s('line', { class: 'base', x1: left, x2: W, y1: y0, y2: y0 }), s('line', { class: 'avg', x1: left, x2: W, y1: ya, y2: ya }));
       // Days without a live are gaps in the line, not zeros.
-      const runs = [];
+      const bars = state.chart === 'bar', runs = [];
+      if (bars) data.forEach((d, i) => {
+        const bh = y0 - Y(d);
+        if (bh <= 0) return;
+        const bw = Math.max(2, Math.min(daily ? 30 : 56, band * .68)), x = mid(i) - bw / 2, q = Math.min(4, bw / 2, bh);
+        const c = s('path', { class: 'bar ' + cls, d: `M${x},${y0}V${y0 - bh + q}q0,${-q} ${q},${-q}h${bw - 2 * q}q${q},0 ${q},${q}V${y0}Z` });
+        c.style.animationDelay = Math.min(i * 9, 260) + 'ms';
+        dots[i].push(c); svg.append(c);
+      });
+      else {
       data.forEach((d, i) => { if (!d.lives) return; const l = runs[runs.length - 1]; l && l[l.length - 1] === i - 1 ? l.push(i) : runs.push([i]); });
       for (const run of runs) {
         const pts = run.map(i => `${mid(i).toFixed(1)},${Y(data[i]).toFixed(1)}`).join('L');
         if (run.length > 1) svg.append(s('path', { class: 'area ' + cls, d: `M${mid(run[0])},${y0}L${pts}L${mid(run[run.length - 1])},${y0}Z` }), s('path', { class: 'line ' + cls, d: 'M' + pts, pathLength: 1 }));
       }
       data.forEach((d, i) => { if (d.lives) { const c = s('circle', { class: 'dot ' + cls + (small && daily && i !== best ? ' quiet' : ''), cx: mid(i), cy: Y(d), r: band < 16 ? 2 : 3.5 }); dots[i].push(c); svg.append(c); } });
+      }
       if (small) {
         const t = s('text', { x: 2, y: y0 - ph - 20 });
         t.append(s('tspan', { class: 'nm' }, name), s('tspan', { dx: 6 }, 'เฉลี่ย ' + short(avg)));
@@ -266,9 +277,11 @@
       const turn = i => { const a = v0(i - 1), b = v0(i + 1), v = v0(i); return (a == null || v >= a) && (b == null || v >= b) || a != null && b != null && v < a && v < b; };
       data.map((d, i) => [d[key], i]).filter(x => x[0] > 0 && (!small || !daily || turn(x[1]))).sort((a, b) => b[0] - a[0]).forEach(([v, i]) => {
         const t = short(v), w = widthOf(t, size), y1 = Y(data[i]), x = Math.max(left + w / 2, Math.min(W - w / 2, mid(i)));
-        const near = [data[i - 1], data[i + 1]].filter(d => d && d.lives), dip = near.length && near.every(d => d[key] > v) && y1 + size + 7 < y0;
-        const y = dip ? y1 + size + 4 : y1 - 7;
-        if (small && !dip && near.length === 2 && near.every(d => d[key] > v)) return;
+        const near = [data[i - 1], data[i + 1]].filter(d => d && d.lives), dip = !bars && near.length && near.every(d => d[key] > v) && y1 + size + 7 < y0;
+        const y = dip ? y1 + size + 4 : y1 - (bars ? 4 : 7);
+        if (small && !bars && !dip && near.length === 2 && near.every(d => d[key] > v)) return;
+        // On a phone the label is wider than its bar, so only bars that top their neighbours get one
+        if (small && bars && near.some(d => d[key] > v)) return;
         if (placed.some(q => Math.abs(q.x - x) < (q.w + w) / 2 + (small ? 5 : 0) && Math.abs(q.y - y) < size + 1)) return;
         placed.push({ x, y, w });
         svg.append(s('text', { class: 'val' + (key === 'revenue' && i === best ? ' top' : ''), x, y, 'text-anchor': 'middle', style: `font-size:${size}px` }, t));
@@ -289,7 +302,7 @@
     let cur = -1, touch = false;
     const focus = i => {
       if (cur >= 0) dots[cur].forEach(b => b.classList.remove('hover'));
-      cur = i; cross.classList.toggle('on', i >= 0);
+      cur = i; cross.classList.toggle('on', i >= 0); box.classList.toggle('hot', i >= 0);
       if (i < 0) return hideTip();
       clearHover = () => focus(-1);
       dots[i].forEach(b => b.classList.add('hover'));
@@ -326,7 +339,7 @@
     if (!data.length || !data.some(d => d.lives)) { if (old) { ro.unobserve(old); charts.delete(old); } return parent.replaceChildren(empty()); }
     const box = old || h('div', { class: 'chart' });
     if (!old) { parent.replaceChildren(box); ro.observe(box); }
-    const key = JSON.stringify(data), before = charts.get(box);
+    const key = state.chart + JSON.stringify(data), before = charts.get(box);
     if (before && before.key === key) return;
     charts.set(box, { data, pick, key });
     paint(box, true);
@@ -404,7 +417,8 @@
     if (!top.length || !top[0].revenue) return $('#lead').replaceChildren(empty());
     $('#lead').replaceChildren(h('div', { class: 'lead' }, top.map((r, i) => h('button', { class: 'lc', type: 'button', title: `รายได้ ${full(r.revenue)} · ค่าโฆษณา ${full(r.ads)}`, onclick: () => openHost(r.name) },
       h('span', { class: 'ph0' }, portrait(r.name), h('span', { class: 'rank' }, i + 1)),
-      h('span', { class: 'nm' }, r.name), h('span', { class: 'rv' }, compact(r.revenue)), h('span', { class: 'sh' }, share(r.revenue / sum.revenue))))));
+      h('span', { class: 'nm' }, r.name), h('span', { class: 'rv' }, compact(r.revenue)), h('span', { class: 'sh' }, share(r.revenue / sum.revenue)), h('span', { class: 'lb' }, h('i', { style: `width:${r.revenue / top[0].revenue * 100}%` }))))),
+      h('button', { class: 'btn more', type: 'button', onclick: () => { goPage('hosts'); scrollTo(0, 0); } }, `ดูครบ ${hosts.length} คน`, icon('chevron-right')));
   }
 
   function renderHosts(hosts, sum) {
@@ -414,7 +428,6 @@
       sort: state.sort, onRow: r => openHost(r.name),
       onSort: k => { state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : k === 'name' ? 1 : -1 }; renderHosts(hosts, sum); $('#hosts').scrollTop = 0; }
     }));
-    if (hosts.length > 8) $('#hosts').append(h('button', { class: 'btn more', type: 'button', onclick: () => { goPage('hosts'); scrollTo(0, 0); } }, `ดูครบ ${hosts.length} คน`, icon('chevron-right')));
   }
 
   function renderGroups(rows, sum) {
@@ -427,17 +440,16 @@
       { key: 'revenue', label: 'รายได้', fmt: compact },
       { key: 'share', label: 'สัดส่วน', foot: '100%', cell: r => h('span', { class: 'cellbar' }, bar(r.revenue, max), h('span', { style: 'min-width:34px' }, share(sum.revenue ? r.revenue / sum.revenue : 0))) },
       { key: 'hour', wide: true, label: 'ชม.', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full }, { key: 'viewers', wide: true, label: 'ผู้ชม', fmt: compact },
-      { key: 'comments', wide: true, label: 'คอมเมนต์', fmt: compact }, { key: 'ads', label: 'ค่าโฆษณา', fmt: compact }
+      { key: 'comments', wide: true, label: 'คอมเมนต์', fmt: compact }, { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: compact }
     ], list, sum, { onRow: r => toggle(k, r.name), selected: r => state.f[k].includes(r.name) }));
   }
 
+  const dailyTitle = data => ['รายได้', h('span', { class: 'extra' }, 'และค่าโฆษณา'), data[0]?.monthly ? 'รายเดือน' : 'รายวัน'];
   function renderDaily(rows, from, to) {
-    const data = buckets(rows, from, to), el = $('#daily'), b = $('#asTable');
-    $('#dailyTitle').textContent = 'รายได้และค่าโฆษณา' + (data[0]?.monthly ? 'รายเดือน' : 'รายวัน');
-    b.setAttribute('aria-pressed', state.table); b.classList.toggle('on', state.table);
-    b.title = state.table ? 'ดูเป็นกราฟ' : 'ดูเป็นตาราง'; b.setAttribute('aria-label', b.title);
-    b.firstElementChild.firstElementChild.setAttribute('href', state.table ? '#i-chart-column' : '#i-table-2');
+    const data = buckets(rows, from, to), el = $('#daily');
+    $('#dailyTitle').replaceChildren(...dailyTitle(data));
     el.classList.toggle('scroll', state.table);
+    if (state.table) for (const c of el.querySelectorAll('.chart')) { ro.unobserve(c); charts.delete(c); }
     if (!state.table) return chart(el, data, d => setRange(d.from, d.to));
     put(el, table([{ key: 'title', label: 'วันที่', foot: 'รวม', cell: r => r.title }, { key: 'lives', label: 'ไลฟ์', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full }], [...data].reverse(), total(rows)));
   }
@@ -475,6 +487,7 @@
           h('span', { class: 'gi' },
             h('span', { class: 'gn' }, h('b', {}, g.name), h('small', {}, `${g.lives} ไลฟ์`)),
             h('span', { class: 'gr' }, h('b', {}, compact(g.revenue)), pr ? (p && p.revenue ? delta(g.revenue, p.revenue, 1) : h('small', {}, 'ไม่มีช่วงก่อนหน้า')) : null),
+            state.rank !== 'revenue' && h('span', { class: 'gk' }, SKILLS.filter(x => x[0] === state.rank).map(([k, t, f]) => [`${t} `, h('b', {}, f(g[k])), mark(versus(g, team, k))]).flat()),
             h('span', { class: 'gs' }, SKILLS.map(([k, t, f]) => h('span', {}, h('small', {}, t), h('span', { class: 'num' }, f(g[k]), mark(versus(g, team, k)))))),
             h('span', { class: 'gw ' + good }, text)));
       })) : h('div', { class: 'card body' }, empty()));
@@ -508,7 +521,7 @@
         h('div', { class: 'pm' },
           h('div', { class: 'kpis' }, kpiCards('host-' + name, t, pr && total(select(...pr, true).filter(r => r.host === name)))),
           h('div', { class: 'pr' },
-            h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'รายได้และค่าโฆษณา' + (data[0]?.monthly ? 'รายเดือน' : 'รายวัน'))), body),
+            h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, dailyTitle(data)), h('div', { class: 'end' }, fillSegment(h('div', { class: 'seg icons', 'aria-label': 'รูปแบบกราฟ' }), CHARTS, state.chart, pickView, 'f'))), body),
             h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'เทียบกับทีม'), h('span', { class: 'sub end' }, 'เส้นกลาง = ค่าเฉลี่ยทีม')),
               h('div', { class: 'vs' }, SKILLS.map(([k, label, f]) => {
                 const d = versus(t, team, k), half = d == null ? 0 : Math.min(1, Math.abs(d)) * 50;
@@ -525,6 +538,7 @@
     const strip = el.querySelector('.faces'), me = strip.querySelector('[aria-current]');
     strip.scrollLeft = left;
     if (me && !same) strip.scrollLeft = me.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + me.offsetWidth / 2;
+    placeInk(el.querySelector('.icons'));
     if (held) [...el.querySelectorAll('[data-f]')].find(x => x.dataset.f === held)?.focus({ preventScroll: true });
   }
   document.addEventListener('keydown', e => {
@@ -601,6 +615,21 @@
     };
   }
   const setLabel = { host: setupMenu('#f-host', 'users', 'โฮสต์', listMenu('host', 'ทุกคน')), room: setupMenu('#f-room', 'door-open', 'ห้อง', listMenu('room', 'ทุกห้อง')), job: setupMenu('#f-job', 'briefcase', 'ประเภทงาน', listMenu('job', 'ทุกประเภท')) };
+  const setAll = setupMenu('#f-all', 'sliders-horizontal', 'ตัวกรอง', menu => {
+    const keys = [['host', 'โฮสต์'], ['room', 'ห้อง'], ['job', 'ประเภทงาน']].filter(k => k[0] !== 'host' || !state.open);
+    const part = h('div', { class: 'part' });
+    let tabs;
+    const show = k => {
+      const next = fillSegment(h('div', { class: 'seg' }), keys, k, show, 'v');
+      tabs ? tabs.replaceWith(next) : menu.append(next);
+      tabs = next;
+      part.replaceChildren();
+      listMenu(k, { host: 'ทุกคน', room: 'ทุกห้อง', job: 'ทุกประเภท' }[k])(part);
+      requestAnimationFrame(() => placeInk(tabs));
+    };
+    show(keys[0][0]);
+    menu.append(part, h('button', { class: 'btn clear', type: 'button', onclick: () => { for (const [k] of keys) state.f[k] = []; closeMenu(true); update(); } }, icon('rotate-ccw'), 'ล้างตัวกรอง'));
+  });
   const NAMES = { host: ['โฮสต์', 'คน'], room: ['ห้อง', 'ห้อง'], job: ['ประเภทงาน', 'ประเภท'] };
 
   function toggle(key, v) {
@@ -611,10 +640,16 @@
   function setRange(a, b) { state.f.preset = ''; state.f.from = a; state.f.to = b; update(); }
   function reset() { closeMenu(); state.f = structuredClone(DEFAULT); update(); }
   $('#reset').addEventListener('click', reset);
-  $('#asTable').addEventListener('click', () => { state.table = !state.table; const el = $('#daily'), c = el.querySelector('.chart'); if (c) { ro.unobserve(c); charts.delete(c); } el.replaceChildren(); render(); });
+const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 'chart-column']];
+  try { if (localStorage.getItem('kitbeez-chart') === 'bar') state.chart = 'bar'; } catch { /* storage blocked */ }
+  function pickView(v) {
+    state.table = v === 'table';
+    if (!state.table) { state.chart = v; try { localStorage.setItem('kitbeez-chart', v); } catch { /* storage blocked */ } }
+    render();
+  }
 
   function fillSegment(el, items, cur, pick, attr) {
-    el.append(h('span', { class: 'ink' }), ...items.map(([k, t, ic]) => h('button', { type: 'button', ['data-' + attr]: k, 'data-v': k, 'aria-pressed': String(k === cur), onclick: () => pick(k) }, ic && icon(ic), t)));
+    el.append(h('span', { class: 'ink' }), ...items.map(([k, t, ic]) => h('button', { type: 'button', ['data-' + attr]: k, 'data-v': k, 'aria-pressed': String(k === cur), onclick: () => pick(k), title: ic ? t : null }, ic && icon(ic), h('span', { class: 't' }, t))));
     return el;
   }
   function segment(...a) { return fillSegment(h('div', { class: 'seg' }), ...a); }
@@ -625,9 +660,13 @@
     }
   }
   const seg = fillSegment($('#grpSeg'), [['room', 'ห้อง'], ['job', 'ประเภทงาน']], state.group, k => { state.group = k; $('#groups').scrollTop = 0; render(); }, 'g');
+  const viewSeg = fillSegment($('#viewSeg'), [...CHARTS, ['table', 'ตาราง', 'table-2']], 'line', pickView, 'w');
   const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users']], 'overview', goPage, 'p');
   function moveInk() {
     placeInk(seg, state.group);
+    placeInk(viewSeg, state.table ? 'table' : state.chart);
+    const own = $('#p-person .icons');
+    if (own) placeInk(own, state.chart);
     placeInk(nav, state.open ? 'hosts' : state.page);
     const g = $('#p-hosts .seg');
     if (g) placeInk(g);
@@ -641,6 +680,8 @@
     const [from, to] = range(), f = state.f, preset = PRESETS.find(p => p[0] === f.preset);
     setDateLabel(preset ? preset[1] : rangeText(from, to), f.preset !== 'month', preset && ` · ${rangeText(from, to)}`);
     for (const k in setLabel) setLabel[k](!f[k].length ? NAMES[k][0] : f[k].length === 1 ? f[k][0] : `${f[k].length} ${NAMES[k][1]}`, !!f[k].length);
+    const active = ['host', 'room', 'job'].filter(k => f[k].length && !(k === 'host' && state.open)).length;
+    setAll(active ? `ตัวกรอง ${active}` : 'ตัวกรอง', !!active);
     $('#reset').hidden = f.preset === 'month' && !f.host.length && !f.room.length && !f.job.length;
     if (state.open && state.rows.length && !state.rows.some(r => r.host === state.open)) { state.open = null; writeHash(); }
     const view = state.open ? 'person' : state.page;
