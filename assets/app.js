@@ -187,7 +187,7 @@
     shown.set(el, token);
     const step = t => {
       if (shown.get(el) !== token) return;
-      const p = Math.min(1, (t - t0) / 420), e = 1 - (1 - p) ** 3;
+      const p = Math.min(1, (t - t0) / 1100), e = p < .5 ? 4 * p ** 3 : 1 - (2 - 2 * p) ** 3 / 2;
       el.textContent = fmt(p === 1 ? value : from + (value - from) * e);
       if (p < 1) requestAnimationFrame(step);
     };
@@ -252,7 +252,7 @@
         if (bh <= 0) return;
         const bw = Math.max(2, Math.min(daily ? 30 : 56, band * .68)), x = mid(i) - bw / 2, q = Math.min(4, bw / 2, bh);
         const c = s('path', { class: 'bar ' + cls, d: `M${x},${y0}V${y0 - bh + q}q0,${-q} ${q},${-q}h${bw - 2 * q}q${q},0 ${q},${q}V${y0}Z` });
-        c.style.animationDelay = Math.min(i * 9, 260) + 'ms';
+        c.style.animationDelay = Math.min(i * 18, 520) + 'ms';
         dots[i].push(c); svg.append(c);
       });
       else {
@@ -553,7 +553,9 @@
   function closeMenu(focus) {
     if (!openMenu) return;
     openMenu.btn.setAttribute('aria-expanded', 'false');
-    openMenu.menu.remove();
+    const gone = openMenu.menu;
+    if (matchMedia('(prefers-reduced-motion:reduce)').matches) gone.remove();
+    else { gone.classList.add('out'); gone.inert = true; setTimeout(() => gone.remove(), 330); }
     if (focus) openMenu.btn.focus();
     openMenu = null;
   }
@@ -576,6 +578,7 @@
       const again = openMenu && openMenu.btn === btn;
       closeMenu();
       if (again) return;
+      for (const m of document.querySelectorAll('.menu.out')) m.remove();
       const menu = h('div', { class: 'menu' }, h('div', { class: 'mh' }, h('b', {}, title), h('button', { class: 'btn', type: 'button', onclick: () => closeMenu(true) }, 'เสร็จ')));
       build(menu);
       box.append(menu);
