@@ -408,3 +408,10 @@ tfoot td{position:sticky;bottom:0;z-index:2;background:var(--sunken);font-weight
 #nav button{white-space:nowrap}
 @media(max-width:1330px) and (min-width:1081px){#nav button .ic{display:none}#nav button{padding:0 10px}}
 @media(max-width:1080px){.top .extra{display:none}}
+/* Value with its change against the period before */
+.tc{display:flex;align-items:center;gap:4px}.tc .ht{flex:1}.mv{flex:none;width:54px}.cmp .mv .delta{font-size:11.5px;gap:2px;justify-content:flex-start}.mv .ic{width:11px;height:11px}
+.cmp.time tfoot td{padding:5px 3px}.cmp.time tfoot td:first-child{padding-left:16px}.cmp.time tfoot td:last-child{padding-right:14px}
+@media(max-width:1330px){.tc{flex-direction:column;align-items:stretch;gap:0}.tc .ht{padding-block:4px}.mv{width:auto;min-height:17px;padding-right:7px}.cmp .mv .delta{justify-content:flex-end}}
+@media(max-width:700px){.mv{padding:0}.cmp .mv .delta{justify-content:center;font-size:11px}.tc .ht{padding-block:6px}.cmp.time tfoot td{padding:4px 1px}.cmp.time tfoot td:first-child{padding-left:10px}.cmp.time th:first-child{width:25%}}
+.top .btn.icon{flex:none}@media(max-width:1200px) and (min-width:1081px){.top .extra{display:none}}
+@media(max-width:700px){.cmp .mv{text-align:center}.cmp.time th:first-child{width:27%}}
