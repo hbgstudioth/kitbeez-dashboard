@@ -89,7 +89,7 @@
     for (const k of ['host', 'room', 'job']) f[k] = q.getAll(k);
     state.f = f;
     state.open = q.get('view');
-    state.page = ['hosts', 'compare'].includes(q.get('page')) ? q.get('page') : 'overview';
+    state.page = ['hosts', 'compare', 'forecast'].includes(q.get('page')) ? q.get('page') : 'overview';
     const pick = (k, list, or) => list.some(x => x[0] === q.get(k)) ? q.get(k) : or;
     state.cmp = { by: pick('by', CMP_BY, 'host'), vs: pick('vs', CMP_VS, 'room'), m: pick('m', CMP_M, 'gmvh'), sort: null };
     if (state.cmp.by === 'room' && state.cmp.vs === 'room') state.cmp.vs = 'week';
@@ -224,8 +224,10 @@
 
   const tip = $('#tip');
   function showTip(b, x, y) {
-    const row = (c, v, l) => h('div', { class: 'r' }, h('i', { style: `background:${c}` }), h('b', {}, v), h('span', {}, l));
-    tip.replaceChildren(h('div', { class: 'd' }, `${b.title} · ${b.lives} ไลฟ์`), row('#d98a63', full(b.revenue), 'รายได้'), row('#d9a441', full(b.ads), b.revenue ? `ค่าโฆษณา (${pct1(b.ads / b.revenue)})` : 'ค่าโฆษณา'));
+    tipAt(`${b.title} · ${b.lives} ไลฟ์`, [['#d98a63', full(b.revenue), 'รายได้'], ['#d9a441', full(b.ads), b.revenue ? `ค่าโฆษณา (${pct1(b.ads / b.revenue)})` : 'ค่าโฆษณา']], x, y);
+  }
+  function tipAt(title, list, x, y) {
+    tip.replaceChildren(h('div', { class: 'd' }, title), ...list.map(([c, v, l]) => h('div', { class: 'r' }, h('i', { style: `background:${c}` }), h('b', {}, v), h('span', {}, l))));
     const w = tip.offsetWidth, ht = tip.offsetHeight;
     tip.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)))}px,${Math.round(Math.max(8, y - ht - 12))}px)`;
     tip.classList.add('show');
@@ -343,6 +345,7 @@
   function paint(box, animate) {
     const c = charts.get(box);
     c.w = box.clientWidth; c.h = box.clientHeight;
+    if (c.draw) return c.draw(box, animate);
     drawChart(box, c.data, c.pick, animate);
   }
   function chart(parent, data, pick) {
@@ -575,6 +578,126 @@
     if (hold) el.querySelector(hold)?.focus({ preventScroll: true });
   }
 
+  /* ---------- forecast ---------- */
+  // Level of the last 28 days x weekday shape of the last 84 x half of the long-run growth, with campaign days
+  // (10.10, 11.11 ...) handled apart. This mix had the smallest error when replayed on past dates.
+  const campaign = d => d.slice(5, 7) === d.slice(8), avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const quant = (a, q) => { const b = [...a].sort((x, y) => x - y), i = (b.length - 1) * q, k = Math.floor(i); return b[k] + ((b[k + 1] ?? b[k]) - b[k]) * (i - k); };
+  function forecaster(rows, end) {
+    const open = new Set(state.rows.map(r => r.date)), first = rows.reduce((m, r) => r.date < m ? r.date : m, end), days = [], at = new Map();
+    for (let d = first; d <= end; d = addDays(d, 1)) { at.set(d, days.length); days.push({ d, v: 0, w: utc(d).getUTCDay(), c: campaign(d), on: open.has(d) }); }
+    for (const r of rows) { const i = at.get(r.date); if (i != null) days[i].v += r.revenue || 0; }
+    const lift = days.map((x, i) => x.c && x.on ? x.v / (avg(days.slice(Math.max(0, i - 7), i + 8).filter(y => y !== x && y.on).map(y => y.v)) || Infinity) : null);
+    // Forecast seen from day number o; nothing after o is used.
+    const from = o => {
+      const plain = n => days.slice(Math.max(0, o + 1 - n), o + 1).filter(x => x.on && !x.c), near = plain(28), far = plain(84), all = plain(9999);
+      const level = avg(near.map(x => x.v)), base = avg(far.map(x => x.v)) || 1;
+      const shape = [0, 1, 2, 3, 4, 5, 6].map(w => { const z = far.filter(x => x.w === w); return z.length ? avg(z.map(x => x.v)) / base : 1; });
+      const n = all.length, mx = (n - 1) / 2, logs = all.map(x => Math.log(x.v + 1e4)), my = avg(logs);
+      let a = 0, b = 0; logs.forEach((y, i) => { a += (i - mx) * (y - my); b += (i - mx) ** 2; });
+      const grow = Math.max(-.01, Math.min(.01, b ? a / b : 0)) / 2, ups = lift.slice(0, o - 6).filter(x => x), up = ups.length ? avg(ups) : 1;
+      return (d, k) => level * shape[utc(d).getUTCDay()] * Math.exp(grow * (14 + k)) * (campaign(d) && d.slice(5) !== '01-01' ? up : 1);
+    };
+    // Replay: forecast the next n days from many past dates and compare with what really happened.
+    const replay = n => {
+      const out = [];
+      for (let o = 56; o + n < days.length; o += 3) {
+        const f = from(o); let p = 0, a = 0;
+        for (let k = 1; k <= n; k++) if (days[o + k].on) { p += f(days[o + k].d, k); a += days[o + k].v; }
+        if (p > 0) out.push(a / p);
+      }
+      return out;
+    };
+    return { days, f: from(days.length - 1), replay };
+  }
+  function forecast() {
+    const now = today(), rows = select('2000-01-01', now), last = state.rows.reduce((m, r) => r.date > m && r.date <= now ? r.date : m, '');
+    if (!rows.length) return null;
+    const end = [addDays(now, -1), last].sort()[0], m = forecaster(rows.filter(r => r.date <= end), end);
+    if (m.days.length < 90) return null;
+    const got = rows.filter(r => r.date === now).reduce((a, r) => a + (r.revenue || 0), 0), hour = +new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', hour12: false }).format(new Date()) % 24;
+    const list = [], stop = [addDays(now, 30), monthEnd(now)].sort()[1];
+    for (let d = addDays(end, 1), k = 1; d <= stop; d = addDays(d, 1), k++) { const v = m.f(d, k); list.push({ d, v: d === now ? got + v * (1 - (hour + .5) / 24) : v }); }
+    const sum = a => a.reduce((t, x) => t + x.v, 0);
+    const guess = part => {
+      const p = sum(part), z = part.length ? m.replay(part.length) : [];
+      return { sum: p, lo: z.length > 7 ? p * quant(z, .1) : null, hi: z.length > 7 ? p * quant(z, .9) : null, off: z.length ? avg(z.map(x => Math.abs(1 / (x || 1e-9) - 1)).map(x => Math.min(x, 9))) : null, tries: z.length };
+    };
+    const ms = monthStart(now), past = m.days.filter(x => x.d >= ms), rest = list.filter(x => x.d <= monthEnd(now)), left = rest.filter(x => x.d > now);
+    const done = sum(past) + sum(rest.filter(x => x.d < now)) + got, g = guess(left), tail = sum(rest) - sum(left) - got - sum(rest.filter(x => x.d < now)) ;
+    const next = guess(list.filter(x => x.d > now && x.d <= addDays(now, 30)));
+    return { now, days: m.days, list, past, rest, left, done, month: { sum: done + tail + g.sum, lo: g.lo == null ? null : done + g.lo, hi: g.hi == null ? null : done + tail + g.hi }, next, before: sum(m.days.slice(-30)) };
+  }
+  let lastForecast = { key: null };
+  function renderForecast() {
+    const el = $('#p-forecast'), key = JSON.stringify([today(), new Date().getHours(), state.savedAt, state.rows.length, state.f.host, state.f.room, state.f.job]);
+    if (lastForecast.key === key && el.firstChild) return;
+    lastForecast = { key };
+    for (const box of charts.keys()) if (el.contains(box)) { ro.unobserve(box); charts.delete(box); }
+    const x = state.rows.length ? forecast() : null;
+    if (!x) return el.replaceChildren(h('div', { class: 'card body' }, h('div', { class: 'empty' }, icon('search'), h('span', {}, 'ข้อมูลยังไม่พอสำหรับพยากรณ์ ต้องมีอย่างน้อย 90 วัน'))));
+    const goal = target(monthStart(x.now), monthEnd(x.now)), range = g => g.lo == null ? null : `ช่วงที่เป็นไปได้ ${compact(g.lo)} – ${compact(g.hi)}`, gap = goal && x.month.sum - goal;
+    const card = (ic, k, v, ...more) => h('div', { class: 'card kpi fk' }, h('div', { class: 'k' }, icon(ic), k), h('div', { class: 'v' }, v), ...more.filter(Boolean).map(t => t.nodeType ? t : h('div', { class: 'fs' }, t)));
+    const daily = h('div', { class: 'chart' }), run = h('div', { class: 'chart' }), off = x.next.off;
+    el.replaceChildren(
+      h('div', { class: 'fcs' },
+        card('calendar', `คาดยอดสิ้นเดือน ${mon(x.now)}`, compact(x.month.sum), x.left.length ? range(x.month) : 'วันนี้เป็นวันสุดท้ายของเดือน',
+          goal && (gap >= 0 ? h('div', { class: 'fs good' }, `เกินเป้า ${compact(goal)} อยู่ ${compact(gap)}`) : h('div', { class: 'fs bad' }, `ต่ำกว่าเป้า ${compact(-gap)}` + (x.left.length ? ` ต้องทำวันละ ${compact(Math.max(0, goal - x.done) / x.left.length)}` : '')))),
+        card('trending-up', `คาดยอด 30 วันข้างหน้า (${rangeText(addDays(x.now, 1), addDays(x.now, 30))})`, compact(x.next.sum), range(x.next), h('div', { class: 'fs' }, `เฉลี่ยวันละ ${compact(x.next.sum / 30)} · `, x.before ? `${signed(x.next.sum / x.before - 1)} เทียบ 30 วันก่อน` : '')),
+        card('check', 'ความแม่นยำของ 30 วัน', off == null ? '–' : `คลาดเฉลี่ย ${(off * 100).toFixed(0)}%`, `ลองพยากรณ์ย้อนหลัง ${x.next.tries} ครั้ง แล้วเทียบยอดจริง`, off > .35 ? h('div', { class: 'fs bad' }, 'ข้อมูลชุดนี้แกว่งมาก ใช้ดูทิศทางเท่านั้น') : 'ผลจริงอยู่ในช่วงที่เป็นไปได้ 8 ใน 10 ครั้ง')),
+      h('div', { class: 'fcg' },
+        h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, 'รายได้รายวันและที่คาดไว้'), h('span', { class: 'sub end lg' }, h('i', {}), 'จริง', h('i', { class: 'd' }), 'คาด')), h('div', { class: 'body' }, daily), h('p', { class: 'hint' }, 'คิดจากยอด 28 วันล่าสุด วันในสัปดาห์ การเติบโต และวันแคมเปญ ยังไม่คิดผลพิเศษของ 1.1 เพราะไม่มีข้อมูลเดิม')),
+        h('section', { class: 'card panel' }, h('div', { class: 'ph' }, h('h2', {}, `ยอดสะสมเดือน ${mon(x.now)}`)), h('div', { class: 'body' }, run))));
+    const real = x.days.slice(-45).map(d => ({ d: d.d, v: d.v })), all = [...real, ...x.list.filter(d => d.d <= addDays(x.now, 30)).map(d => ({ ...d, est: true }))];
+    let a = 0, b = 0;
+    const cum = [...x.past.map(d => ({ d: d.d, v: a += d.v }))]; b = a;
+    x.rest.forEach(d => cum.push({ d: d.d, v: b += d.v, est: true }));
+    const add = (box, pts, opt) => { charts.set(box, { draw: (e, go) => drawTrend(e, pts, opt, go) }); ro.observe(box); paint(box, true); };
+    add(daily, all, { name: 'รายได้', now: x.now });
+    add(run, cum, { name: 'ยอดสะสม', goal, now: x.now, end: x.left.length ? x.month : null, area: true });
+  }
+  function drawTrend(box, pts, opt, animate) {
+    const W = box.clientWidth, H = box.clientHeight;
+    if (!W || !H || !pts.length) return;
+    const L = 44, R = opt.end ? 14 : 8, T = 16, B = 22, max = Math.max(...pts.map(p => p.v), opt.goal || 0, (opt.end && opt.end.hi) || 0) * 1.08 || 1;
+    const X = i => L + (W - L - R) * (pts.length > 1 ? i / (pts.length - 1) : .5), Y = v => H - B - (H - B - T) * v / max;
+    const svg = s('svg', { width: W, height: H, role: 'img', 'aria-label': `กราฟ${opt.name} จริงและที่คาดไว้` });
+    const raw = max / 4, p10 = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(k => k * p10).find(k => k >= raw);
+    for (let v = 0; v <= max; v += step) svg.append(s('line', { class: 'col', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), s('text', { class: 'ax', x: L - 7, y: Y(v) + 4, 'text-anchor': 'end' }, tickFmt(v)));
+    const gapX = Math.ceil(pts.length / Math.max(2, Math.floor((W - L) / 62)));
+    pts.forEach((p, i) => { if (i % gapX === 0 && (i < pts.length - gapX / 2)) svg.append(s('text', { class: 'ax', x: X(i), y: H - 5, 'text-anchor': i ? 'middle' : 'start' }, dShort(p.d))); });
+    const cut = pts.findIndex(p => p.est), solid = cut < 0 ? pts.length : cut, path = (from, to) => pts.slice(from, to).map((p, i) => `${i ? 'L' : 'M'}${X(from + i).toFixed(1)},${Y(p.v).toFixed(1)}`).join('');
+    if (cut >= 0 && pts.length - cut > 1) svg.append(s('rect', { class: 'soon', x: X(Math.max(0, cut - .5)), y: T - 6, width: Math.max(0, W - R - X(Math.max(0, cut - .5))), height: H - B - T + 6 }));
+    if (opt.goal) svg.append(s('line', { class: 'goalline', x1: L, x2: W - R, y1: Y(opt.goal), y2: Y(opt.goal) }), s('text', { class: 'val', x: L + 6, y: Y(opt.goal) - 6 }, `เป้า ${tickFmt(opt.goal)}`));
+    if (opt.area && solid > 1) svg.append(s('path', { class: 'area rev', d: `${path(0, solid)}L${X(solid - 1)},${Y(0)}L${X(0)},${Y(0)}Z` }));
+    if (solid > 1) svg.append(s('path', { class: 'line rev', pathLength: 1, d: path(0, solid) }));
+    if (cut >= 0) svg.append(s('path', { class: 'est', d: path(Math.max(0, cut - 1), pts.length) }));
+    if (opt.end && opt.end.lo != null) { const x = X(pts.length - 1); svg.append(s('line', { class: 'whisk', x1: x, x2: x, y1: Y(opt.end.lo), y2: Y(opt.end.hi) }), s('circle', { class: 'dot rev', cx: x, cy: Y(opt.end.sum), r: 4 })); }
+    if (opt.end) svg.append(s('text', { class: 'val', x: W - R - 2, y: Math.min(H - B - 6, Math.max(Y(opt.end.sum), Y(opt.end.lo ?? opt.end.sum)) + 46), 'text-anchor': 'end' }, `คาด ${compact(opt.end.sum)}`));
+    else if (!opt.area) for (const est of [false, true]) { // name the highest day on each side
+      const i = pts.reduce((m, p, k) => !!p.est === est && (m < 0 || p.v > pts[m].v) ? k : m, -1);
+      if (i >= 0) svg.append(s('text', { class: 'val', x: Math.max(L + 40, Math.min(W - R - 40, X(i))), y: Math.max(11, Y(pts[i].v) - 7), 'text-anchor': 'middle' }, `${dShort(pts[i].d)} ${short(pts[i].v)}`));
+    }
+    const cross = s('line', { class: 'cross', y1: T - 6, y2: H - B }), dot = s('circle', { class: 'dot rev', r: 4, visibility: 'hidden' }), hit = s('rect', { class: 'hit', x: 0, y: 0, width: W, height: H, tabindex: 0, 'aria-label': 'ใช้ปุ่มลูกศรเพื่ออ่านค่ารายวัน' });
+    svg.append(cross, dot, hit);
+    let cur = -1;
+    const show = i => {
+      cur = i; cross.classList.toggle('on', i >= 0); dot.setAttribute('visibility', i < 0 ? 'hidden' : 'visible');
+      if (i < 0) return hideTip();
+      const p = pts[i], b = box.getBoundingClientRect();
+      cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); dot.setAttribute('cx', X(i)); dot.setAttribute('cy', Y(p.v));
+      tipAt(`${DOW[utc(p.d).getUTCDay()]} ${dShort(p.d)}`, [['#d98a63', full(p.v), opt.name + (p.est ? 'ที่คาด' : '')]], b.left + X(i), b.top + Y(p.v));
+    };
+    const near = e => Math.max(0, Math.min(pts.length - 1, Math.round((e.clientX - box.getBoundingClientRect().left - L) / (W - L - R) * (pts.length - 1))));
+    hit.addEventListener('pointerdown', e => show(near(e)));
+    hit.addEventListener('pointermove', e => { const i = near(e); if (i !== cur) show(i); });
+    hit.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') show(-1); });
+    hit.addEventListener('blur', () => show(-1));
+    hit.addEventListener('keydown', e => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k) { e.preventDefault(); show(Math.max(0, Math.min(pts.length - 1, (cur < 0 ? solid - 1 : cur) + k))); } });
+    box.classList.toggle('grow', !!animate);
+    box.replaceChildren(svg);
+  }
+
   function renderPerson(from, to) {
     const el = $('#p-person'), name = state.open, all = select(from, to, true), rows = all.filter(r => r.host === name), pr = previous(from, to);
     const t = total(rows), team = total(all), list = groupBy(all, 'host').sort((a, b) => b.revenue - a.revenue), at = list.findIndex(g => g.name === name);
@@ -742,7 +865,7 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
   }
   const seg = fillSegment($('#grpSeg'), [['room', 'ห้อง'], ['job', 'ประเภทงาน']], state.group, k => { state.group = k; $('#groups').scrollTop = 0; render(); }, 'g');
   const viewSeg = fillSegment($('#viewSeg'), [...CHARTS, ['table', 'ตาราง', 'table-2']], 'line', pickView, 'w');
-  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users'], ['compare', 'เปรียบเทียบ', 'scale']], 'overview', goPage, 'p');
+  const nav = fillSegment($('#nav'), [['overview', 'ภาพรวม', 'layout-dashboard'], ['hosts', 'รายคน', 'users'], ['compare', 'เปรียบเทียบ', 'scale'], ['forecast', 'แนวโน้ม', 'trending-up']], 'overview', goPage, 'p');
   function moveInk() {
     placeInk(seg, state.group);
     placeInk(viewSeg, state.table ? 'table' : state.chart);
@@ -765,10 +888,12 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
     $('#reset').hidden = f.preset === 'month' && !f.host.length && !f.room.length && !f.job.length;
     if (state.open && state.rows.length && !state.rows.some(r => r.host === state.open)) { state.open = null; writeHash(); }
     const view = state.open ? 'person' : state.page;
-    for (const p of ['overview', 'hosts', 'compare', 'person']) $('#p-' + p).hidden = p !== view;
+    for (const p of ['overview', 'hosts', 'compare', 'forecast', 'person']) $('#p-' + p).hidden = p !== view;
     $('#f-host').hidden = view === 'person';
     moveInk(); hideTip();
-    if (view === 'person') return renderPerson(from, to);
+    if (view === 'person') { $('#f-date').hidden = false; return renderPerson(from, to); }
+    $('#f-date').hidden = view === 'forecast';
+    if (view === 'forecast') return renderForecast();
     if (view === 'compare') return renderCompare(from, to);
     const rows = select(from, to);
     if (view === 'hosts') return renderGallery(rows, from, to);
