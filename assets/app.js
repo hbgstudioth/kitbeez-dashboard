@@ -35,6 +35,7 @@
   const tickFmt = n => n >= 1e6 ? +(n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? +(n / 1e3).toFixed(1) + 'K' : String(n);
   const pct = n => n == null ? '–' : (n * 100).toFixed(2) + '%';
   const share = n => (n * 100).toFixed(n >= .0995 || n === 0 ? 0 : 1) + '%';
+  const pct1 = n => n == null ? '–' : (n * 100).toFixed(1) + '%';
   const times = n => n == null ? '–' : n.toFixed(2) + 'x';
 
   /* ---------- dates (ISO text, Bangkok time) ---------- */
@@ -117,6 +118,7 @@
       for (const k of AVGS) if (r[k] != null) { t[k] += r[k]; n[k]++; }
     }
     for (const k of AVGS) t[k] = n[k] ? t[k] / n[k] : null;
+    t.adShare = t.ads && t.revenue ? t.ads / t.revenue : null;
     t.roas = t.ads ? paid / t.ads : null;
     return t;
   }
@@ -207,14 +209,15 @@
     return KPIS.map(([k, label, ic, fmt, good]) => {
       const v = h('div', { class: 'v' });
       countTo(v, id + k, t[k], fmt);
-      return h('div', { class: 'card kpi' }, h('div', { class: 'k' }, icon(ic), label), v, delta(t[k], p ? p[k] : null, good));
+      return h('div', { class: 'card kpi' }, h('div', { class: 'k' }, icon(ic), label), v,
+        k === 'ads' && t.adShare != null && h('div', { class: 'adp' }, h('b', {}, pct1(t.adShare)), ' ของยอดขาย'), delta(t[k], p ? p[k] : null, good));
     });
   }
 
   const tip = $('#tip');
   function showTip(b, x, y) {
     const row = (c, v, l) => h('div', { class: 'r' }, h('i', { style: `background:${c}` }), h('b', {}, v), h('span', {}, l));
-    tip.replaceChildren(h('div', { class: 'd' }, `${b.title} · ${b.lives} ไลฟ์`), row('#d98a63', full(b.revenue), 'รายได้'), row('#d9a441', full(b.ads), 'ค่าโฆษณา'));
+    tip.replaceChildren(h('div', { class: 'd' }, `${b.title} · ${b.lives} ไลฟ์`), row('#d98a63', full(b.revenue), 'รายได้'), row('#d9a441', full(b.ads), b.revenue ? `ค่าโฆษณา (${pct1(b.ads / b.revenue)})` : 'ค่าโฆษณา'));
     const w = tip.offsetWidth, ht = tip.offsetHeight;
     tip.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)))}px,${Math.round(Math.max(8, y - ht - 12))}px)`;
     tip.classList.add('show');
@@ -396,7 +399,7 @@
     { key: 'name', label: 'โฮสต์', foot: 'รวม', cell: (r, i) => h('span', { class: 'who' }, h('span', { class: 'rk' }, i + 1), avatar(r.name, 'm'), r.name) },
     { key: 'hour', wide: true, label: 'ชั่วโมง', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full },
     { key: 'ctr', wide: true, label: 'LIVE CTR', fmt: pct }, { key: 'ctor', wide: true, label: 'CTOR', fmt: pct }, { key: 'gmvh', label: 'GMV/ชม.', fmt: full },
-    { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: full }, { key: 'roas', label: 'ROAS', fmt: times }
+    { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: full }, { key: 'adShare', wide: true, label: '% แอด', fmt: pct1 }, { key: 'roas', label: 'ROAS', fmt: times }
   ];
   const byKey = ({ key, dir }) => (a, b) => {
     const x = a[key], y = b[key];
@@ -440,7 +443,7 @@
       { key: 'revenue', label: 'รายได้', fmt: compact },
       { key: 'share', label: 'สัดส่วน', foot: '100%', cell: r => h('span', { class: 'cellbar' }, bar(r.revenue, max), h('span', { style: 'min-width:34px' }, share(sum.revenue ? r.revenue / sum.revenue : 0))) },
       { key: 'hour', wide: true, label: 'ชม.', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full }, { key: 'viewers', wide: true, label: 'ผู้ชม', fmt: compact },
-      { key: 'comments', wide: true, label: 'คอมเมนต์', fmt: compact }, { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: compact }
+      { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: compact }, { key: 'adShare', label: '% แอด', fmt: pct1 }
     ], list, sum, { onRow: r => toggle(k, r.name), selected: r => state.f[k].includes(r.name) }));
   }
 
@@ -451,7 +454,7 @@
     el.classList.toggle('scroll', state.table);
     if (state.table) for (const c of el.querySelectorAll('.chart')) { ro.unobserve(c); charts.delete(c); }
     if (!state.table) return chart(el, data, d => setRange(d.from, d.to));
-    put(el, table([{ key: 'title', label: 'วันที่', foot: 'รวม', cell: r => r.title }, { key: 'lives', label: 'ไลฟ์', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full }], [...data].reverse(), total(rows)));
+    put(el, table([{ key: 'title', label: 'วันที่', foot: 'รวม', cell: r => r.title }, { key: 'lives', label: 'ไลฟ์', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'ads', label: 'ค่าโฆษณา', fmt: full }, { key: 'adShare', wide: true, label: '% แอด', fmt: pct1 }], [...data].reverse().map(d => ({ ...d, adShare: d.revenue ? d.ads / d.revenue : null })), total(rows)));
   }
 
   /* ---------- hosts: everyone, then one person ---------- */
@@ -530,7 +533,7 @@
               })))),
           h('section', { class: 'card panel rooms' }, h('div', { class: 'ph' }, h('h2', {}, 'ผลงานแยกตามห้อง')), h('div', { class: 'scroll' }, rows.length ? table([
             { key: 'name', label: 'ห้อง', foot: 'รวม', cell: r => r.name }, { key: 'lives', wide: true, label: 'ไลฟ์', fmt: full }, { key: 'hour', wide: true, label: 'ชั่วโมง', fmt: full }, { key: 'revenue', label: 'รายได้', fmt: full }, { key: 'sold', wide: true, label: 'ชิ้น', fmt: full },
-            { key: 'gmvh', label: 'GMV/ชม.', fmt: full }, { key: 'ctr', wide: true, label: 'LIVE CTR', fmt: pct }, { key: 'ctor', wide: true, label: 'CTOR', fmt: pct }, { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: full }, { key: 'roas', label: 'ROAS', fmt: times },
+            { key: 'gmvh', label: 'GMV/ชม.', fmt: full }, { key: 'ctr', wide: true, label: 'LIVE CTR', fmt: pct }, { key: 'ctor', wide: true, label: 'CTOR', fmt: pct }, { key: 'ads', wide: true, label: 'ค่าโฆษณา', fmt: full }, { key: 'adShare', wide: true, label: '% แอด', fmt: pct1 }, { key: 'roas', label: 'ROAS', fmt: times },
             ...(t.follow == null ? [] : [{ key: 'follow', wide: true, label: 'Follow rate', fmt: pct }]), ...(t.retention == null ? [] : [{ key: 'retention', wide: true, label: 'Retention (วิ)', fmt: full }])
           ], groupBy(rows, 'room').sort((a, b) => b.revenue - a.revenue), t) : null)))));
     if (rows.length && data.length) chart(body, data, null);
