@@ -974,20 +974,20 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
       if (i) await wait(1500 * 2 ** (i - 1) + Math.random() * 800);
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
       try {
-        let rows = await (location.protocol === 'file:' ? viaScript() : viaFetch(stop.signal));
-        if (CFG.entryUrl) {
-          const res = await fetch(CFG.entryUrl, { signal: stop.signal, credentials: 'omit' });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const reply = await res.json();
-          rows = D.combine(rows, D.parseScript(reply));
-          state.people = reply.names || [];
-        }
+        const rows = await (location.protocol === 'file:' ? viaScript() : viaFetch(stop.signal));
         // A sudden big drop means a half-loaded or half-edited sheet: keep the good copy.
         if (rows.length < state.rows.length * .7) throw new Error(`Only ${rows.length} rows, had ${state.rows.length}`);
         return rows;
       } catch (e) { last = e; } finally { clearTimeout(timer); }
     }
     throw last;
+  }
+  // New names in the "รายชื่อ" tab show up in the entry form before their first live. Not needed for anything else.
+  async function loadNames() {
+    try {
+      const res = await fetch(D.NAMES_URL, { cache: 'no-store', credentials: 'omit' });
+      if (res.ok) state.people = D.parseNames(await res.text());
+    } catch { /* the form still lists everyone who has gone live */ }
   }
   let lastTry = 0;
   async function refresh() {
@@ -996,6 +996,7 @@ const CHARTS = [['line', 'เส้น', 'chart-line'], ['bar', 'แท่ง', 
     try {
       const changed = accept(await getLive(), Date.now());
       state.live = true; state.failed = false;
+      loadNames();
       if (changed) render();
       try { if (changed || !localStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify({ savedAt: state.savedAt, rows: D.pack(state.rows) })); } catch { /* storage full */ }
     } catch (e) {

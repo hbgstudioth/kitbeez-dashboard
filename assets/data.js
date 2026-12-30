@@ -3,9 +3,11 @@
 (function (root) {
   'use strict';
 
-  const SHEET_ID = '1skhChiPVxBJ4VSVCOj1natH2AosgjfBsvUf-RMNpa-0';
-  const GID = '0';
-  const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}`;
+  const SHEET_ID = '1g8eAkq9JvgE7orpdyT8zQ7ZKig27JMlBnOngT4IfVNw';
+  const GID = '700000001';        // hidden tab "สำหรับแดชบอร์ด": one formula that stacks every monthly tab
+  const NAMES_GID = '1190627711'; // tab "รายชื่อ"
+  const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&gid=${GID}`;
+  const NAMES_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&range=A1:B300&gid=${NAMES_GID}`;
 
   // field -> header text in the sheet. Columns are found by name, so they can be moved freely.
   const HEADERS = {
@@ -64,7 +66,7 @@
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
 
   // Same sheet as JSON, for a page opened straight from disk (file://), where fetch is not allowed.
-  const jsonUrl = cb => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=responseHandler:${cb}&gid=${GID}`;
+  const jsonUrl = cb => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=responseHandler:${cb}&headers=1&gid=${GID}`;
   function parseJSON(res) {
     if (!res || !res.table) throw new Error('Google Sheet returned an error.');
     const cell = c => (!c || c.v == null ? '' : c.f != null ? c.f : String(c.v));
@@ -103,26 +105,10 @@
     return rows;
   }
 
+  const parseNames = csv => (/^\s*</.test(csv) ? [] : parseCSV(csv).slice(1).map(r => [norm(r[0]), norm(r[1])]).filter(r => r[0]));
+
   const pack = rows => rows.map(o => FIELDS.map(f => o[f]));
   const unpack = list => list.map(a => Object.fromEntries(FIELDS.map((f, i) => [f, a[i]])));
 
-  // The monthly file (through its Apps Script) joins the original sheet: each month from CUT on comes from
-  // the monthly file as soon as it has rows there; before CUT it only adds lives saved from the website.
-  const CUT = '2027-01-01';
-  function parseScript(res) {
-    if (!res || !res.ok || !Array.isArray(res.rows)) throw new Error((res && res.error) || 'The monthly file did not answer.');
-    return res.rows.filter(a => /^\d{4}-\d\d-\d\d$/.test(a[0]) && a[1]).map(a => {
-      const o = Object.fromEntries(FIELDS.map((f, i) => [f, a[i]]));
-      for (const f of ['host', 'job', 'room']) o[f] = norm(o[f]) || '-';
-      for (const f of FIELDS.slice(4)) if (typeof o[f] !== 'number') o[f] = null;
-      return o;
-    });
-  }
-  function combine(rows, extra) {
-    if (!extra.length) return rows;
-    const moved = new Set(extra.filter(r => r.date >= CUT).map(r => r.date.slice(0, 7))), name = new Map(rows.map(r => [r.host.toLowerCase(), r.host]));
-    return [...rows.filter(r => r.date < CUT || !moved.has(r.date.slice(0, 7))), ...extra.map(r => ({ ...r, host: name.get(r.host.toLowerCase()) || r.host }))];
-  }
-
-  root.KBData = { parseScript, combine, CSV_URL, FIELDS, jsonUrl, parseJSON, parseSheet, pack, unpack };
+  root.KBData = { CSV_URL, NAMES_URL, parseNames, FIELDS, jsonUrl, parseJSON, parseSheet, pack, unpack };
 })(globalThis);

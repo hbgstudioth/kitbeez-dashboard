@@ -12,10 +12,8 @@ const COLS = {
   comments: 'COMMENT(N)', ads: 'ADS SPENT (THB)', sold: 'SOLD ITEMS', ctr: 'LIVE CTR', ctor: 'CTOR', gmvh: 'GMV/H',
   impressions: 'PRODUCT IMPRESSION', clicks: 'PRODUCT CLICK', follow: 'FOLLOW RATE', retention: 'RETENTION(S)', source: 'ที่มา'
 };
-const READ = ['date', 'host', 'job', 'room', 'hour', 'revenue', 'viewers', 'comments', 'ads', 'sold', 'ctr', 'ctor', 'gmvh', 'follow', 'retention'];
 const NUMBERS = ['hour', 'revenue', 'viewers', 'comments', 'ads', 'sold', 'ctr', 'ctor', 'gmvh', 'impressions', 'clicks', 'follow', 'retention'];
 const RATES = ['ctr', 'ctor', 'follow'];
-const NEW_FILE_FROM = '2027-01-01'; // ก่อนวันนี้ แดชบอร์ดใช้ไฟล์เดิม และรับเฉพาะแถวที่บันทึกจากหน้าเว็บ
 
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function norm_(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
@@ -34,28 +32,8 @@ function people_(ss) {
   return { names: v.filter(r => norm_(r[0])).map(r => [norm_(r[0]), norm_(r[1])]), rooms: v.map(r => norm_(r[3])).filter(String) };
 }
 
-function doGet() {
-  try {
-    const cache = CacheService.getScriptCache(), hit = cache.get('rows');
-    if (hit) return ContentService.createTextOutput(hit).setMimeType(ContentService.MimeType.JSON);
-    const ss = SpreadsheetApp.getActiveSpreadsheet(), zone = ss.getSpreadsheetTimeZone(), rows = [];
-    ss.getSheets().forEach(sheet => {
-      const m = sheet.getName().match(/^(\S+) (\d{4})$/);
-      if (!m || MONTHS.indexOf(m[1]) < 0) return;
-      const at = columns_(sheet);
-      if (sheet.getLastRow() < at.first) return;
-      sheet.getRange(at.first, 1, sheet.getLastRow() - at.first + 1, sheet.getLastColumn()).getValues().forEach(r => {
-        if (!(r[at.date] instanceof Date) || !norm_(r[at.host])) return;
-        const date = Utilities.formatDate(r[at.date], zone, 'yyyy-MM-dd');
-        if (date < NEW_FILE_FROM && !(at.source >= 0 && norm_(r[at.source]))) return;
-        rows.push(READ.map(k => k === 'date' ? date : at[k] < 0 || r[at[k]] === '' ? null : NUMBERS.indexOf(k) < 0 ? norm_(r[at[k]]) : typeof r[at[k]] === 'number' ? r[at[k]] : null));
-      });
-    });
-    const text = JSON.stringify(Object.assign({ ok: true, rows: rows }, people_(ss)));
-    if (text.length < 30000) cache.put('rows', text, 60); // แคชรับได้ไม่เกิน 100 KB
-    return ContentService.createTextOutput(text).setMimeType(ContentService.MimeType.JSON);
-  } catch (e) { return out_({ ok: false, error: String(e.message || e) }); }
-}
+// แดชบอร์ดอ่านข้อมูลจากชีตโดยตรง หน้านี้มีไว้เช็กว่าติดตั้งแล้วเท่านั้น
+function doGet() { return out_({ ok: true }); }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -68,7 +46,6 @@ function doPost(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const reply = q.undo ? undo_(ss, q.undo) : add_(ss, q.row, q.force);
     SpreadsheetApp.flush();
-    cache.remove('rows');
     return out_(reply);
   } catch (err) { return out_({ ok: false, error: String(err.message || err) }); }
   finally { lock.releaseLock(); }
