@@ -472,3 +472,5 @@ dialog[open]{animation:page .5s var(--ease)}
 .emore{height:48px;padding:0 12px;border:1.5px dashed var(--line2);border-radius:9px;color:var(--ink2);display:flex;align-items:center;gap:6px;flex:none;transition:border-color .3s}.emore:hover{border-color:var(--clay)}
 @media(min-width:701px) and (max-width:1440px){#nav .ic{display:none}}
 @media(max-width:1240px) and (min-width:1081px){.top{column-gap:7px}#nav button{padding:0 7px}.top .btn{padding-inline:9px}.top .wrap .ic{display:none}.top .wrap .chev,#f-help .ic{display:block}}
+.etop:has(.etime:not([hidden])){grid-template-columns:1.3fr 1fr .8fr}.ef[hidden]{display:none}.etime.auto input{background:#fbf3e2;border-color:var(--gold)}
+@media (max-width:720px){.etop:has(.etime:not([hidden])){grid-template-columns:1.25fr 1fr}.etop:has(.etime:not([hidden]))>:first-child{grid-column:1/-1}}

@@ -11,6 +11,7 @@
   ];
   const SHEET_ORDER = ['date', 'host', 'job', 'room', 'hour', 'revenue', 'viewers', 'comments', 'ads', 'sold', 'ctr', 'ctor', 'gmvh', 'impressions', 'clicks', 'follow', 'retention'];
   const MAIN = ['hour', 'revenue', 'ads', 'sold', 'viewers', 'comments', 'ctr', 'ctor', 'gmvh']; // filled for every live; the rest may stay empty
+  const START_FROM = '2027-01-01', hasStart = d => d >= START_FROM; // the monthly tabs have a start time column from here on
   let cur = null, keep = { date: '', room: '' }, busy = false;
 
   /* ---------- reading a picture (runs on this device, the picture is not sent anywhere) ---------- */
@@ -93,6 +94,7 @@
     }
     const dated = read.find(g => g.date);
     if (dated && !it.dated) { it.date = dated.date; it.fromPic = true; }
+    if (!it.timed) it.start = read.find(g => g.start)?.start || '';
     const pair = read.find(g => g.values.gmvh > 0 && g.values.revenue > 0);
     if (pair && pair.values.revenue / pair.values.gmvh <= 24) put('hour', window.KBRead.wholeHour(pair.values.revenue / pair.values.gmvh), 'calc');
     const gmv = [...new Set(read.map(g => g.values.revenue).filter(x => x > 0))];
@@ -117,6 +119,7 @@
     if (v.revenue == null) need.push('รายได้');
     if (cur.clash) odd.push(`GMV ในภาพไม่เท่ากัน (${cur.clash.map(full).join(' กับ ')}) อาจเป็นคนละไลฟ์`);
     const empty = FIELDS.filter(f => MAIN.includes(f[0]) && v[f[0]] == null && !['hour', 'revenue', 'gmvh'].includes(f[0])).map(f => f[1]);
+    if (hasStart(cur.date) && !cur.start) empty.unshift('เวลาขึ้นไลฟ์');
     if (empty.length && !need.length) odd.push(`ยังว่าง ${empty.join(', ')}`);
     if (v.ctor > .5) odd.push('CTOR สูงกว่า 50%');
     if (v.ctr > 1) odd.push('LIVE CTR เกิน 100%');
@@ -143,7 +146,11 @@
     const pic = it.pic || it.pics[it.pics.length - 1];
     const who = h('button', { class: 'btn whobtn' + (it.host ? '' : ' unset'), type: 'button', 'data-k': 'host', onclick: choose }, it.host ? avatar(it.host) : icon('users'), h('span', { class: 'grow' }, it.host || 'เลือกคนไลฟ์'), icon('chevron-down'));
     const date = h('input', { type: 'date', value: it.date, max: addDays(today(), 1), 'data-k': 'date', 'aria-label': 'วันที่ไลฟ์' });
-    date.addEventListener('change', () => { it.date = date.value; it.dated = true; it.fromPic = false; box.querySelector('.dth').textContent = it.date ? dShort(it.date) : ''; check(); });
+    date.addEventListener('change', () => { it.date = date.value; it.dated = true; it.fromPic = false; box.querySelector('.dth').textContent = it.date ? dShort(it.date) : ''; box.querySelector('.etime').hidden = !hasStart(it.date); check(); });
+    const time = h('input', { type: 'time', value: it.start || '', 'data-k': 'start', id: 'e-start' });
+    time.addEventListener('input', () => { it.start = time.value; it.timed = true; time.closest('.ef').classList.remove('auto'); check(); });
+    const timeBox = h('div', { class: 'ef etime' + (it.start && !it.timed ? ' auto' : '') }, h('label', { for: 'e-start' }, 'เวลาขึ้นไลฟ์'), time);
+    timeBox.hidden = !hasStart(it.date);
     const seg = (items, val, fn, a) => segment(items.map(x => [x, x]), val, fn, a);
     const roomSeg = seg(rooms(), it.room, k => { it.room = k; render(); }, 'er'), jobSeg = seg(['Full-Time', 'Freelance'], it.job, k => { it.job = k; render(); }, 'ej');
     const field = ([k, label, unit, pct]) => {
@@ -167,7 +174,7 @@
             h('button', { class: 'emore', type: 'button', onclick: () => pick(add), title: 'เพิ่มภาพของไลฟ์เดียวกัน' }, icon('image-plus'), 'เพิ่มภาพ')) : null),
         h('div', { class: 'eform' },
           count ? h('h3', {}, 'ระบุเพิ่ม') : null,
-          h('div', { class: 'etop' }, h('div', { class: 'ef' }, h('label', {}, 'คนไลฟ์', h('i', {}, ' *')), who), h('div', { class: 'ef' }, h('label', {}, 'วันที่ไลฟ์ ', h('b', { class: 'dth' }, it.date ? dShort(it.date) : ''), h('i', {}, ' *')), date)),
+          h('div', { class: 'etop' }, h('div', { class: 'ef' }, h('label', {}, 'คนไลฟ์', h('i', {}, ' *')), who), h('div', { class: 'ef' }, h('label', {}, 'วันที่ไลฟ์ ', h('b', { class: 'dth' }, it.date ? dShort(it.date) : ''), h('i', {}, ' *')), date), timeBox),
           h('div', { class: 'ef' }, h('label', {}, 'ห้อง', h('i', {}, ' *')), roomSeg), h('div', { class: 'ef' }, h('label', {}, 'ประเภทงาน'), jobSeg),
           it.gap.length ? h('div', { class: 'egap' }, h('p', {}, 'ไม่พบในภาพ', nothing ? ` เพิ่มภาพ${nothing} หรือกรอกเอง` : ' กรอกเอง'), h('div', { class: 'egrid' }, FIELDS.filter(f => it.gap.includes(f[0])).map(field))) : null,
           count ? h('h3', {}, 'ตรวจตัวเลขที่อ่านได้') : null,
@@ -211,11 +218,12 @@
   function rowNow() {
     const v = { ...cur.v };
     if (v.gmvh == null && v.hour > 0) v.gmvh = Math.round(v.revenue / v.hour * 100) / 100;
-    return { date: cur.date, host: cur.host, job: cur.job || '', room: cur.room, ...v };
+    return { date: cur.date, host: cur.host, job: cur.job || '', room: cur.room, ...(hasStart(cur.date) && cur.start ? { start: cur.start } : {}), ...v };
   }
   async function copyRow() {
     const r = rowNow(), rate = FIELDS.filter(f => f[3]).map(f => f[0]);
-    const text = SHEET_ORDER.map(k => r[k] == null ? '' : rate.includes(k) ? Math.round(r[k] * 1e4) / 100 + '%' : r[k]).join('\t');
+    const order = hasStart(r.date) ? SHEET_ORDER.flatMap(k => (k === 'hour' ? ['start', 'hour'] : [k])) : SHEET_ORDER;
+    const text = order.map(k => r[k] == null ? '' : rate.includes(k) ? Math.round(r[k] * 1e4) / 100 + '%' : r[k]).join('\t');
     try { await navigator.clipboard.writeText(text); note(`คัดลอกแล้ว ไปที่ชีต ${MON[+r.date.slice(5, 7) - 1]} ${r.date.slice(0, 4)} แล้ววางที่คอลัมน์ B ของแถวว่าง`, 'good', h('button', { class: 'btn', type: 'button', onclick: () => { note(null); next(); } }, 'ไลฟ์ถัดไป')); }
     catch { note('เบราว์เซอร์ไม่อนุญาตให้คัดลอก', 'bad'); }
   }

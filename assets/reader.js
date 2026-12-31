@@ -113,7 +113,7 @@
     const out = {}, head = header(lines);
     for (const f in found) { const n = plain(f, found[f]); if (n != null) out[f] = n; }
     if (head.hour) { out.hour = wholeHour(head.hour); at.hour = { sure: true }; }
-    return { values: out, date: head.date, unsure: fix ? Object.keys(out).filter(f => !at[f] || !at[f].sure) : [], short: Object.keys(out).filter(f => found[f] && found[f].short) };
+    return { values: out, date: head.date, start: head.start, unsure: fix ? Object.keys(out).filter(f => !at[f] || !at[f].sure) : [], short: Object.keys(out).filter(f => found[f] && found[f].short) };
   }
   // "Duration 4 hr, 46 min, 44 sec   Dec 28 at 07:13:09 - ..." above the numbers
   const MONTHS = [/jan|ม\.?ค/, /feb|ก\.?พ/, /mar|มี\.?ค/, /apr|เม\.?ย/, /may|พ\.?ค/, /jun|มิ\.?ย/, /jul|ก\.?ค/, /aug|ส\.?ค/, /sep|ก\.?ย/, /oct|ต\.?ค/, /nov|พ\.?ย/, /dec|ธ\.?ค/];
@@ -128,6 +128,8 @@
       if (i >= 0 && hit[1] > 0 && hit[1] < 32 && !out.date) { // the picture has no year: take the latest one that is not in the future
         const now = new Date(Date.now() + 36e5 * 7), day = y => `${y}-${String(i + 1).padStart(2, '0')}-${String(hit[1]).padStart(2, '0')}`, y = now.getUTCFullYear();
         out.date = day(y) <= now.toISOString().slice(0, 10) ? day(y) : day(y - 1);
+        const c = t.slice((m || k).index).match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?/); // the first time after the date is the start
+        if (c && +c[1] < 24 && +c[2] < 60) out.start = String(c[3] ? +c[1] % 12 + (c[3] === 'pm' ? 12 : 0) : +c[1]).padStart(2, '0') + ':' + c[2];
       }
     }
     return out;

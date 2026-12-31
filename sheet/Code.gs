@@ -8,7 +8,7 @@ const NAMES = 'รายชื่อ';
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 // ชื่อช่องที่แดชบอร์ดส่งมา -> หัวคอลัมน์ในชีต
 const COLS = {
-  date: 'DDMMYY', host: 'LIVE HOST', job: 'JOB TITLE', room: 'ROOM', hour: 'HOUR', revenue: 'REVENUE(THB)', viewers: 'VIEWERS',
+  date: 'DDMMYY', host: 'LIVE HOST', job: 'JOB TITLE', room: 'ROOM', start: 'START TIME', hour: 'HOUR', revenue: 'REVENUE(THB)', viewers: 'VIEWERS',
   comments: 'COMMENT(N)', ads: 'ADS SPENT (THB)', sold: 'SOLD ITEMS', ctr: 'LIVE CTR', ctor: 'CTOR', gmvh: 'GMV/H',
   impressions: 'PRODUCT IMPRESSION', clicks: 'PRODUCT CLICK', follow: 'FOLLOW RATE', retention: 'RETENTION(S)', source: 'ที่มา'
 };
@@ -69,6 +69,11 @@ function add_(ss, row, force) {
     value[k] = n;
   });
   if (value.hour === '' || value.revenue === '') throw new Error('ต้องมีชั่วโมงและรายได้');
+  if (row.start) { // เวลาขึ้นไลฟ์ มีช่องตั้งแต่ชีต ม.ค. 2027
+    const t = String(row.start).match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    if (!t) throw new Error('เวลาขึ้นไลฟ์ไม่ถูกต้อง');
+    value.start = (+t[1] * 60 + +t[2]) / 1440;
+  }
   value.date = Utilities.parseDate(date + ' 00:00', zone, 'yyyy-MM-dd HH:mm');
   value.source = 'เว็บ ' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss') + ' ' + Utilities.getUuid().slice(0, 6);
 
@@ -82,7 +87,7 @@ function add_(ss, row, force) {
   }
   const line = last + 2;
   if (line > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 50);
-  Object.keys(at).forEach(k => { if (at[k] >= 0 && value[k] !== '') sheet.getRange(line, at[k] + 1).setValue(value[k]); });
+  Object.keys(at).forEach(k => { if (at[k] >= 0 && value[k] != null && value[k] !== '') sheet.getRange(line, at[k] + 1).setValue(value[k]); });
   return { ok: true, sheet: sheet.getName(), line: line, source: value.source };
 }
 
